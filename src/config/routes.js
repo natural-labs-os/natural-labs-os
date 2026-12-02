@@ -1,11 +1,13 @@
 
 /**
  * Natural Labs OS
- * CONFIG — Route Registry
+ * Enterprise Operations System
+ *
+ * Application Routes
  */
 
 // --------------------------------------------------
-// Authentication module
+// Authentication modules
 // --------------------------------------------------
 
 import {
@@ -14,138 +16,163 @@ import {
 } from '../modules/auth/login-page.js';
 
 import {
+  renderRecoverPasswordPage,
+  mountRecoverPasswordPage,
+} from '../modules/auth/recover-password-page.js';
+
+import {
   renderChangePasswordPage,
   mountChangePasswordPage,
 } from '../modules/auth/change-password-page.js';
 
 import {
-  renderRecoverPasswordPage,
-  mountRecoverPasswordPage,
-} from '../modules/auth/recover-password-page.js';
+  renderPhoneVerificationPage,
+  mountPhoneVerificationPage,
+} from '../modules/auth/phone-verification-page.js';
 
 // --------------------------------------------------
 // Services
 // --------------------------------------------------
 
-import {
-  authService,
-} from '../services/auth-service.js';
+import { authService } from '../services/auth-service.js';
 
 // --------------------------------------------------
-// Temporary page renderer
-// --------------------------------------------------
-
-function createPage({
-  title,
-  description,
-  details,
-}) {
-  const page = document.createElement('section');
-
-  page.className = 'animate-fade-up';
-
-  const heading = document.createElement('h1');
-
-  heading.textContent = title;
-
-  const paragraph = document.createElement('p');
-
-  paragraph.textContent = description;
-
-  page.append(heading, paragraph);
-
-  if (details) {
-    const information =
-      document.createElement('p');
-
-    information.textContent = details;
-
-    page.append(information);
-  }
-
-  return page;
-}
-
-// --------------------------------------------------
-// Temporary private home page
+// Home page
 // --------------------------------------------------
 
 function renderHomePage() {
-  const user = authService.getCurrentUser();
+  const page = document.createElement('section');
 
-  const page = createPage({
-    title: 'Inicio privado',
+  page.className = 'home-page';
 
-    description:
-      'Tu identidad está autenticada correctamente.',
-  });
+  page.innerHTML = `
+    <h1>Natural Labs OS</h1>
 
-  const information =
-    document.createElement('div');
+    <p>Bienvenido al sistema.</p>
 
-  information.style.cssText = `
-    display: grid;
-    gap: var(--space-2);
-    margin-top: var(--space-5);
-    overflow-wrap: break-word;
+    <div class="session-information">
+      <p>
+        <strong>UID:</strong>
+        <span id="session-uid"></span>
+      </p>
+
+      <p>
+        <strong>Usuario:</strong>
+        <span id="session-email"></span>
+      </p>
+    </div>
+
+    <p>
+      La gestión de roles y permisos se implementará
+      en la siguiente etapa.
+    </p>
+
+    <div class="home-actions">
+
+      <a
+        class="button button--primary"
+        href="/change-password"
+        data-link
+      >
+        Cambiar contraseña
+      </a>
+
+      <a
+        class="button button--secondary"
+        href="/verify-phone"
+        data-link
+      >
+        Verificar teléfono
+      </a>
+
+    </div>
   `;
 
-  const uid = document.createElement('p');
+  const user = authService.getCurrentUser();
 
-  uid.textContent =
-    `UID: ${user?.uid || ''}`;
+  page.querySelector('#session-uid').textContent =
+    user?.uid ?? 'No disponible';
 
-  const email = document.createElement('p');
-
-  email.textContent =
-    `Identidad: ${user?.email || ''}`;
-
-  const notice = document.createElement('p');
-
-  notice.className = 'form-field__hint';
-
-  notice.textContent =
-    'Autorización empresarial pendiente.';
-
-  const changePasswordLink =
-    document.createElement('a');
-
-  changePasswordLink.href = '/change-password';
-
-  changePasswordLink.dataset.link = '';
-
-  changePasswordLink.className =
-    'btn btn--secondary btn--block';
-
-  changePasswordLink.style.marginTop =
-    'var(--space-4)';
-
-  changePasswordLink.textContent =
-    'Cambiar contraseña';
-
-  information.append(
-    uid,
-    email,
-    notice,
-    changePasswordLink
-  );
-
-  page.append(information);
+  page.querySelector('#session-email').textContent =
+    user?.email ?? 'No disponible';
 
   return page;
 }
 
 // --------------------------------------------------
-// Route registry
+// Demo page
+// --------------------------------------------------
+
+function renderDemoPage(context) {
+  const page = document.createElement('section');
+
+  page.className = 'demo-page';
+
+  page.innerHTML = `
+    <h1>Página de demostración</h1>
+
+    <p id="demo-information"></p>
+
+    <a href="/home" data-link>
+      Volver al inicio
+    </a>
+  `;
+
+  const information =
+    page.querySelector('#demo-information');
+
+  const id = context?.params?.id;
+
+  information.textContent = id
+    ? `Identificador: ${id}`
+    : 'Ruta de demostración del sistema.';
+
+  return page;
+}
+
+// --------------------------------------------------
+// Not found page
+// --------------------------------------------------
+
+function renderNotFoundPage() {
+  const page = document.createElement('section');
+
+  page.className = 'not-found-page';
+
+  page.innerHTML = `
+    <h1>404</h1>
+
+    <h2>Página no encontrada</h2>
+
+    <p>
+      La página solicitada no existe
+      o no está disponible.
+    </p>
+
+    <a
+      class="button button--primary"
+      href="/home"
+      data-link
+    >
+      Volver al inicio
+    </a>
+  `;
+
+  return page;
+}
+
+// --------------------------------------------------
+// Application routes
 // --------------------------------------------------
 
 export const routes = [
 
   // Login
-
   {
     name: 'login',
+
     path: '/',
+
     title: 'Iniciar sesión',
 
     meta: {
@@ -154,14 +181,16 @@ export const routes = [
     },
 
     render: renderLoginPage,
+
     mount: mountLoginPage,
   },
 
   // Password recovery
-
   {
     name: 'recover-password',
+
     path: '/recover-password',
+
     title: 'Recuperar contraseña',
 
     meta: {
@@ -170,29 +199,16 @@ export const routes = [
     },
 
     render: renderRecoverPasswordPage,
+
     mount: mountRecoverPasswordPage,
   },
 
-  // Change password
-
-  {
-    name: 'change-password',
-    path: '/change-password',
-    title: 'Cambiar contraseña',
-
-    meta: {
-      requiresAuth: true,
-    },
-
-    render: renderChangePasswordPage,
-    mount: mountChangePasswordPage,
-  },
-
-  // Private home
-
+  // Home
   {
     name: 'home',
+
     path: '/home',
+
     title: 'Inicio',
 
     meta: {
@@ -202,50 +218,70 @@ export const routes = [
     render: renderHomePage,
   },
 
-  // Private demonstration
-
+  // Change password
   {
-    name: 'private-demo',
+    name: 'change-password',
+
+    path: '/change-password',
+
+    title: 'Cambiar contraseña',
+
+    meta: {
+      requiresAuth: true,
+    },
+
+    render: renderChangePasswordPage,
+
+    mount: mountChangePasswordPage,
+  },
+
+  // Phone verification
+  {
+    name: 'phone-verification',
+
+    path: '/verify-phone',
+
+    title: 'Verificar teléfono',
+
+    meta: {
+      requiresAuth: true,
+    },
+
+    render: renderPhoneVerificationPage,
+
+    mount: mountPhoneVerificationPage,
+  },
+
+  // Demo
+  {
+    name: 'demo',
+
     path: '/demo',
-    title: 'Demostración privada',
+
+    title: 'Demostración',
 
     meta: {
       requiresAuth: true,
     },
 
-    render() {
-      return createPage({
-        title: 'Ruta privada',
-
-        description:
-          'Esta página requiere autenticación.',
-      });
-    },
+    render: renderDemoPage,
   },
 
-  // Private dynamic demonstration
-
+  // Demo with dynamic parameters
   {
-    name: 'private-detail',
+    name: 'demo-detail',
+
     path: '/demo/:id',
-    title: 'Detalle privado',
+
+    title: 'Detalle de demostración',
 
     meta: {
       requiresAuth: true,
     },
 
-    render({ params }) {
-      return createPage({
-        title: 'Detalle privado',
-
-        description:
-          'Ruta dinámica protegida.',
-
-        details:
-          `Identificador: ${params.id}`,
-      });
-    },
+    render: renderDemoPage,
   },
+
 ];
 
 // --------------------------------------------------
@@ -254,33 +290,14 @@ export const routes = [
 
 export const fallbackRoute = {
   name: 'not-found',
+
+  path: '*',
+
   title: 'Página no encontrada',
 
   meta: {
     requiresAuth: true,
   },
 
-  render({ path }) {
-    const page = createPage({
-      title: '404 — Página no encontrada',
-
-      description:
-        'La ruta solicitada no está disponible.',
-
-      details: `Ruta: ${path}`,
-    });
-
-    const link = document.createElement('a');
-
-    link.href = '/home';
-    link.dataset.link = '';
-
-    link.className = 'btn btn--outline';
-
-    link.textContent = 'Volver al inicio';
-
-    page.append(link);
-
-    return page;
-  },
+  render: renderNotFoundPage,
 };
