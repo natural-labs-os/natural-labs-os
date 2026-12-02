@@ -79,3 +79,16 @@ tmp/
 temp/
 *.tmp
 *.bak
+# Cloudflare Workers
+.wrangler/
+
+# Backend environment secrets
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Private credentials
+*.pem
+*.key
+service-account.json
+firebase-adminsdk-*.json
