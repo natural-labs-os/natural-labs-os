@@ -25,11 +25,6 @@ import {
   mountChangePasswordPage,
 } from '../modules/auth/change-password-page.js';
 
-import {
-  renderPhoneVerificationPage,
-  mountPhoneVerificationPage,
-} from '../modules/auth/phone-verification-page.js';
-
 // --------------------------------------------------
 // Services
 // --------------------------------------------------
@@ -68,23 +63,9 @@ function renderHomePage() {
     </p>
 
     <div class="home-actions">
-
-      <a
-        class="button button--primary"
-        href="/change-password"
-        data-link
-      >
+      <a href="/change-password" data-link>
         Cambiar contraseña
       </a>
-
-      <a
-        class="button button--secondary"
-        href="/verify-phone"
-        data-link
-      >
-        Verificar teléfono
-      </a>
-
     </div>
   `;
 
@@ -149,11 +130,7 @@ function renderNotFoundPage() {
       o no está disponible.
     </p>
 
-    <a
-      class="button button--primary"
-      href="/home"
-      data-link
-    >
+    <a href="/home" data-link>
       Volver al inicio
     </a>
   `;
@@ -233,23 +210,6 @@ export const routes = [
     render: renderChangePasswordPage,
 
     mount: mountChangePasswordPage,
-  },
-
-  // Phone verification
-  {
-    name: 'phone-verification',
-
-    path: '/verify-phone',
-
-    title: 'Verificar teléfono',
-
-    meta: {
-      requiresAuth: true,
-    },
-
-    render: renderPhoneVerificationPage,
-
-    mount: mountPhoneVerificationPage,
   },
 
   // Demo
