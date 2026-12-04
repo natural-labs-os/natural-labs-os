@@ -1,0 +1,355 @@
+
+// ==================================================
+// NATURAL LABS OS
+// Layout — Authentication
+// ==================================================
+
+.auth-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+
+  min-height: 100vh;
+  min-height: 100dvh;
+
+  background-color: var(--color-background);
+
+  // ------------------------------------------------
+  // Brand panel
+  // ------------------------------------------------
+
+  &__brand {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+
+    display: flex;
+    flex-direction: column;
+
+    gap: var(--space-6);
+
+    padding: var(--space-6);
+
+    background-color: var(--brand-primary);
+    color: #ffffff;
+
+    &::before,
+    &::after {
+      position: absolute;
+      z-index: -1;
+
+      content: "";
+
+      border: 2rem solid rgba(255, 255, 255, 0.06);
+      border-radius: var(--radius-full);
+
+      pointer-events: none;
+    }
+
+    &::before {
+      width: 20rem;
+      height: 20rem;
+
+      right: -8rem;
+      bottom: -10rem;
+    }
+
+    &::after {
+      width: 13rem;
+      height: 13rem;
+
+      right: -4.5rem;
+      bottom: -6.5rem;
+    }
+  }
+
+  // ------------------------------------------------
+  // Corporate identity
+  // ------------------------------------------------
+
+  &__identity {
+    display: flex;
+    align-items: center;
+
+    gap: var(--space-3);
+
+    min-width: 0;
+  }
+
+  &__brand-mark {
+    display: grid;
+    place-items: center;
+
+    flex-shrink: 0;
+
+    width: 2.75rem;
+    height: 2.75rem;
+
+    background-color: var(--brand-accent);
+    color: var(--brand-primary);
+
+    border-radius: var(--radius-md);
+
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-extrabold);
+  }
+
+  &__identity-text {
+    display: grid;
+    gap: var(--space-1);
+
+    min-width: 0;
+  }
+
+  &__brand-name {
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--line-height-tight);
+  }
+
+  &__brand-caption {
+    color: rgba(255, 255, 255, 0.8);
+
+    font-size: var(--font-size-xs);
+  }
+
+  // ------------------------------------------------
+  // Brand presentation
+  // ------------------------------------------------
+
+  &__presentation {
+    display: none;
+  }
+
+  &__headline {
+    max-width: 30rem;
+
+    font-size: var(--font-size-5xl);
+    font-weight: var(--font-weight-extrabold);
+    line-height: var(--line-height-tight);
+
+    overflow-wrap: break-word;
+
+    span {
+      display: block;
+
+      color: var(--brand-accent);
+    }
+  }
+
+  &__description {
+    max-width: 24rem;
+
+    margin-top: var(--space-5);
+
+    color: rgba(255, 255, 255, 0.85);
+
+    font-size: var(--font-size-md);
+    line-height: var(--line-height-relaxed);
+  }
+
+  &__brand-footer {
+    display: none;
+
+    color: rgba(255, 255, 255, 0.8);
+
+    font-size: var(--font-size-sm);
+  }
+
+  // ------------------------------------------------
+  // Content panel
+  // ------------------------------------------------
+
+  &__content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    min-width: 0;
+
+    padding: var(--space-6);
+
+    background-color: var(--color-surface);
+  }
+
+  &__container {
+    display: grid;
+    gap: var(--space-8);
+
+    width: 100%;
+    max-width: 26rem;
+
+    min-width: 0;
+  }
+
+  &__outlet {
+    min-width: 0;
+
+    h1 {
+      font-size: var(--font-size-3xl);
+      line-height: var(--line-height-tight);
+    }
+  }
+
+  &__footer {
+    color: var(--color-text-muted);
+
+    font-size: var(--font-size-xs);
+    text-align: center;
+    line-height: var(--line-height-relaxed);
+  }
+
+  // ------------------------------------------------
+  // Temporary private application mode
+  // ------------------------------------------------
+
+  &[data-layout-mode="application"] {
+    display: block;
+
+    .auth-layout__brand,
+    .auth-layout__footer {
+      display: none;
+    }
+
+    .auth-layout__content {
+      align-items: flex-start;
+
+      min-height: 100vh;
+      min-height: 100dvh;
+
+      padding: var(--space-6);
+
+      background-color: var(--color-background);
+    }
+
+    .auth-layout__container {
+      max-width: 40rem;
+
+      padding: var(--space-6);
+
+      background-color: var(--color-surface);
+
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-xl);
+    }
+  }
+}
+
+// --------------------------------------------------
+// Temporary authenticated controls
+// --------------------------------------------------
+
+.app-session {
+  display: grid;
+  gap: var(--space-4);
+
+  &__navigation {
+    display: flex;
+    flex-wrap: wrap;
+
+    gap: var(--space-2);
+  }
+
+  &__logout {
+    display: grid;
+
+    gap: var(--space-2);
+
+    padding-top: var(--space-4);
+
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+// --------------------------------------------------
+// Application initialization
+// --------------------------------------------------
+
+.app-initialization {
+  display: grid;
+  place-items: center;
+
+  min-height: 100vh;
+  min-height: 100dvh;
+
+  padding: var(--space-6);
+
+  &__content {
+    display: grid;
+    gap: var(--space-4);
+
+    width: 100%;
+    max-width: 28rem;
+
+    text-align: center;
+  }
+
+  &__message {
+    color: var(--color-text-secondary);
+  }
+
+  &__error {
+    color: var(--color-danger);
+
+    font-size: var(--font-size-2xl);
+  }
+}
+
+// --------------------------------------------------
+// Mobile and tablet
+// --------------------------------------------------
+
+@media (max-width: 767px) {
+  .auth-layout:not([data-layout-mode="application"]) {
+    grid-template-rows: auto minmax(0, 1fr);
+
+    .auth-layout__content {
+      padding-block: var(--space-10);
+    }
+
+    .auth-layout__outlet h1 {
+      font-size: var(--font-size-2xl);
+    }
+  }
+}
+
+// --------------------------------------------------
+// Desktop
+// --------------------------------------------------
+
+@media (min-width: 768px) {
+  .auth-layout:not([data-layout-mode="application"]) {
+    grid-template-columns:
+      minmax(0, 0.9fr)
+      minmax(0, 1.1fr);
+
+    .auth-layout__brand {
+      justify-content: space-between;
+
+      padding: clamp(
+        var(--space-8),
+        5vw,
+        var(--space-20)
+      );
+    }
+
+    .auth-layout__presentation {
+      display: block;
+    }
+
+    .auth-layout__brand-footer {
+      display: block;
+    }
+
+    .auth-layout__content {
+      padding: var(--space-10);
+    }
+
+    .auth-layout__headline {
+      font-size: clamp(
+        var(--font-size-3xl),
+        4vw,
+        var(--font-size-5xl)
+      );
+    }
+  }
+}

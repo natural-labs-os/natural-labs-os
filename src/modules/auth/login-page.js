@@ -22,8 +22,14 @@ import {
 } from '../../services/auth-service.js';
 
 import {
+  normalizeIdentifier,
   getAuthErrorMessage,
 } from '../../config/auth-config.js';
+
+import {
+  createModal,
+  MODAL_VARIANTS,
+} from '../../components/modal.js';
 
 // --------------------------------------------------
 // Page rendering
@@ -32,23 +38,27 @@ import {
 export function renderLoginPage() {
   const page = document.createElement('section');
 
-  page.className = 'animate-fade-up';
+  page.className = 'login-page animate-fade-up';
 
   page.innerHTML = `
-    <header style="margin-bottom: var(--space-6)">
+    <form
+      id="login-form"
+      class="form"
+      aria-labelledby="login-title"
+      novalidate
+    >
 
-      <h1>Iniciar sesión</h1>
+      <header class="form-field">
 
-      <p style="
-        color: var(--color-text-secondary);
-        margin-top: var(--space-2);
-      ">
-        Introduce tus credenciales para continuar.
-      </p>
+        <h1 id="login-title">
+          Iniciar sesión
+        </h1>
 
-    </header>
+        <p>
+          Introduce tus credenciales para acceder al sistema.
+        </p>
 
-    <form id="login-form" class="form">
+      </header>
 
       <div class="form-field">
 
@@ -56,7 +66,7 @@ export function renderLoginPage() {
           class="form-field__label"
           for="identifier"
         >
-          Usuario
+          Número de nómina o correo electrónico
         </label>
 
         <div class="input-group input-group--leading">
@@ -76,11 +86,18 @@ export function renderLoginPage() {
             autocomplete="username"
             autocapitalize="none"
             spellcheck="false"
-            placeholder="Planilla o correo electrónico"
+            placeholder="Introduce tu usuario"
+            aria-describedby="identifier-error"
             required
           />
 
         </div>
+
+        <p
+          id="identifier-error"
+          class="form-field__error"
+          hidden
+        ></p>
 
       </div>
 
@@ -112,6 +129,10 @@ export function renderLoginPage() {
             type="password"
             name="password"
             autocomplete="current-password"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="Introduce tu contraseña"
+            aria-describedby="password-error"
             required
           />
 
@@ -126,6 +147,12 @@ export function renderLoginPage() {
           </button>
 
         </div>
+
+        <p
+          id="password-error"
+          class="form-field__error"
+          hidden
+        ></p>
 
       </div>
 
@@ -162,13 +189,14 @@ export function renderLoginPage() {
 
       </button>
 
-      <a
-        href="/recover-password"
+      <button
+        id="password-assistance"
         class="btn btn--ghost btn--block"
-        data-link
+        type="button"
+        aria-haspopup="dialog"
       >
         ¿Olvidaste tu contraseña?
-      </a>
+      </button>
 
     </form>
   `;
@@ -177,40 +205,104 @@ export function renderLoginPage() {
 }
 
 // --------------------------------------------------
+// Password assistance
+// --------------------------------------------------
+
+function createPasswordAssistanceModal() {
+  const content = document.createElement('div');
+
+  content.className = 'form';
+
+  const instructions = document.createElement('p');
+
+  instructions.textContent =
+    'Ten a mano tu número de nómina para facilitar la identificación de tu cuenta.';
+
+  const emailInstructions =
+    document.createElement('p');
+
+  emailInstructions.textContent =
+    'Si utilizas una cuenta con correo electrónico real, también puedes solicitar un enlace de recuperación.';
+
+  const recoveryLink = document.createElement('a');
+
+  recoveryLink.href = '/recover-password';
+
+  recoveryLink.className =
+    'btn btn--ghost btn--block';
+
+  recoveryLink.setAttribute('data-link', '');
+
+  recoveryLink.textContent =
+    'Recuperar mediante correo electrónico';
+
+  content.append(
+    instructions,
+    emailInstructions,
+    recoveryLink
+  );
+
+  const modal = createModal({
+    title: '¿Olvidaste tu contraseña?',
+
+    description:
+      'Comunícate con el encargado de tu bodega para recuperar el acceso a tu cuenta.',
+
+    content,
+
+    variant: MODAL_VARIANTS.INFORMATION,
+
+    confirmLabel: 'Entendido',
+
+    dismissible: true,
+  });
+
+  recoveryLink.addEventListener('click', () => {
+    modal.close('dismissed');
+  });
+
+  return modal;
+}
+
+// --------------------------------------------------
 // Page lifecycle
 // --------------------------------------------------
 
 export function mountLoginPage(page) {
-  const form = page.querySelector(
-    '#login-form'
-  );
+  const form =
+    page.querySelector('#login-form');
 
-  const identifier = page.querySelector(
-    '#identifier'
-  );
+  const identifier =
+    page.querySelector('#identifier');
 
-  const password = page.querySelector(
-    '#password'
-  );
+  const password =
+    page.querySelector('#password');
 
-  const passwordToggle = page.querySelector(
-    '#password-toggle'
-  );
+  const identifierError =
+    page.querySelector('#identifier-error');
 
-  const loginButton = page.querySelector(
-    '#login-button'
-  );
+  const passwordError =
+    page.querySelector('#password-error');
 
-  const loginButtonLabel = page.querySelector(
-    '#login-button-label'
-  );
+  const passwordToggle =
+    page.querySelector('#password-toggle');
 
-  const errorElement = page.querySelector(
-    '#login-error'
-  );
+  const loginButton =
+    page.querySelector('#login-button');
+
+  const loginButtonLabel =
+    page.querySelector('#login-button-label');
+
+  const errorElement =
+    page.querySelector('#login-error');
+
+  const assistanceButton =
+    page.querySelector('#password-assistance');
 
   let disposed = false;
   let submitting = false;
+
+  let assistanceModal = null;
 
   // ------------------------------------------------
   // Loading state
@@ -223,6 +315,7 @@ export function mountLoginPage(page) {
     password.disabled = loading;
     passwordToggle.disabled = loading;
     loginButton.disabled = loading;
+    assistanceButton.disabled = loading;
 
     form.setAttribute(
       'aria-busy',
@@ -240,7 +333,32 @@ export function mountLoginPage(page) {
   }
 
   // ------------------------------------------------
-  // Error feedback
+  // Field validation feedback
+  // ------------------------------------------------
+
+  function clearFieldError(field, feedback) {
+    field.removeAttribute('aria-invalid');
+
+    feedback.textContent = '';
+    feedback.hidden = true;
+  }
+
+  function showFieldError(
+    field,
+    feedback,
+    message
+  ) {
+    field.setAttribute(
+      'aria-invalid',
+      'true'
+    );
+
+    feedback.textContent = message;
+    feedback.hidden = false;
+  }
+
+  // ------------------------------------------------
+  // General authentication feedback
   // ------------------------------------------------
 
   function clearError() {
@@ -249,8 +367,8 @@ export function mountLoginPage(page) {
   }
 
   function showError(message) {
-    errorElement.textContent = message;
     errorElement.hidden = false;
+    errorElement.textContent = message;
   }
 
   // ------------------------------------------------
@@ -275,9 +393,75 @@ export function mountLoginPage(page) {
   }
 
   function handlePasswordToggle() {
+    if (disposed || submitting) {
+      return;
+    }
+
     setPasswordVisibility(
       password.type === 'password'
     );
+  }
+
+  // ------------------------------------------------
+  // Form validation
+  // ------------------------------------------------
+
+  function validateForm() {
+    clearFieldError(
+      identifier,
+      identifierError
+    );
+
+    clearFieldError(
+      password,
+      passwordError
+    );
+
+    let firstInvalidField = null;
+
+    if (!identifier.value.trim()) {
+      showFieldError(
+        identifier,
+        identifierError,
+        'Introduce tu número de nómina o correo electrónico.'
+      );
+
+      firstInvalidField = identifier;
+
+    } else {
+      try {
+        normalizeIdentifier(
+          identifier.value
+        );
+
+      } catch {
+        showFieldError(
+          identifier,
+          identifierError,
+          'Introduce un número de nómina o correo electrónico válido.'
+        );
+
+        firstInvalidField = identifier;
+      }
+    }
+
+    if (password.value.length === 0) {
+      showFieldError(
+        password,
+        passwordError,
+        'Introduce tu contraseña.'
+      );
+
+      firstInvalidField ??= password;
+    }
+
+    if (firstInvalidField) {
+      firstInvalidField.focus();
+
+      return false;
+    }
+
+    return true;
   }
 
   // ------------------------------------------------
@@ -293,16 +477,33 @@ export function mountLoginPage(page) {
 
     clearError();
 
-    const loginIdentifier = identifier.value;
-    const loginPassword = password.value;
+    if (!validateForm()) {
+      return;
+    }
+
+    const loginIdentifier =
+      identifier.value.trim();
+
+    const loginPassword =
+      password.value;
+
+    setPasswordVisibility(false);
 
     setLoading(true);
+
+    let authenticated = false;
 
     try {
       await authService.signIn(
         loginIdentifier,
         loginPassword
       );
+
+      authenticated = true;
+
+      // Session navigation is managed centrally.
+      // Future security guards will determine
+      // the authorized destination.
 
     } catch (error) {
       if (!disposed) {
@@ -316,8 +517,75 @@ export function mountLoginPage(page) {
         password.value = '';
 
         setPasswordVisibility(false);
+
         setLoading(false);
+
+        if (!authenticated) {
+          password.focus();
+        }
       }
+    }
+  }
+
+  // ------------------------------------------------
+  // Input handlers
+  // ------------------------------------------------
+
+  function handleIdentifierInput() {
+    clearFieldError(
+      identifier,
+      identifierError
+    );
+
+    clearError();
+  }
+
+  function handlePasswordInput() {
+    clearFieldError(
+      password,
+      passwordError
+    );
+
+    clearError();
+  }
+
+  // ------------------------------------------------
+  // Password assistance
+  // ------------------------------------------------
+
+  async function handleAssistanceClick() {
+    if (
+      disposed ||
+      submitting ||
+      assistanceModal
+    ) {
+      return;
+    }
+
+    setPasswordVisibility(false);
+
+    try {
+      assistanceModal =
+        createPasswordAssistanceModal();
+
+      await assistanceModal.open();
+
+    } catch (error) {
+      console.error(
+        '[Natural Labs OS] Password assistance error:',
+        error
+      );
+
+      if (!disposed) {
+        showError(
+          'No se pudo abrir la ventana de asistencia.'
+        );
+      }
+
+    } finally {
+      assistanceModal?.destroy();
+
+      assistanceModal = null;
     }
   }
 
@@ -330,9 +598,14 @@ export function mountLoginPage(page) {
     handleSubmit
   );
 
-  form.addEventListener(
+  identifier.addEventListener(
     'input',
-    clearError
+    handleIdentifierInput
+  );
+
+  password.addEventListener(
+    'input',
+    handlePasswordInput
   );
 
   passwordToggle.addEventListener(
@@ -340,28 +613,49 @@ export function mountLoginPage(page) {
     handlePasswordToggle
   );
 
+  assistanceButton.addEventListener(
+    'click',
+    handleAssistanceClick
+  );
+
   // ------------------------------------------------
   // Page cleanup
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   return function cleanup() {
     disposed = true;
 
+    assistanceModal?.destroy();
+
+    assistanceModal = null;
+
     password.value = '';
+
+    setPasswordVisibility(false);
 
     form.removeEventListener(
       'submit',
       handleSubmit
     );
 
-    form.removeEventListener(
+    identifier.removeEventListener(
       'input',
-      clearError
+      handleIdentifierInput
+    );
+
+    password.removeEventListener(
+      'input',
+      handlePasswordInput
     );
 
     passwordToggle.removeEventListener(
       'click',
       handlePasswordToggle
+    );
+
+    assistanceButton.removeEventListener(
+      'click',
+      handleAssistanceClick
     );
   };
 }

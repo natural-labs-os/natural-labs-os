@@ -24,3 +24,7 @@
 @use "components/form";
 @use "components/card";
 @use "components/badge";
+@use "components/modal";
+
+// 06. Layouts
+@use "layouts/auth-layout";

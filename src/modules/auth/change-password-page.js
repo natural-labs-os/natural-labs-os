@@ -18,6 +18,7 @@ import {
 
 import {
   authConfig,
+  validatePassword,
   getAuthErrorMessage,
 } from '../../config/auth-config.js';
 
@@ -29,6 +30,15 @@ import {
   authService,
 } from '../../services/auth-service.js';
 
+import {
+  router,
+} from '../../core/router.js';
+
+import {
+  createModal,
+  MODAL_VARIANTS,
+} from '../../components/modal.js';
+
 // --------------------------------------------------
 // Password field renderer
 // --------------------------------------------------
@@ -37,7 +47,7 @@ function renderPasswordField({
   id,
   label,
   autocomplete,
-  minLength,
+  placeholder,
 }) {
   return `
     <div class="form-field">
@@ -68,8 +78,11 @@ function renderPasswordField({
           class="form-input"
           type="password"
           autocomplete="${autocomplete}"
-          minlength="${minLength}"
+          autocapitalize="none"
+          spellcheck="false"
+          placeholder="${placeholder}"
           maxlength="${authConfig.password.maxLength}"
+          aria-describedby="${id}-error"
           required
         />
 
@@ -77,14 +90,20 @@ function renderPasswordField({
           class="input-group__action"
           type="button"
           data-password-toggle="${id}"
+          data-field-label="${label.toLowerCase()}"
           aria-label="Mostrar ${label.toLowerCase()}"
           aria-controls="${id}"
-          data-field-label="${label.toLowerCase()}"
         >
           ${icon(faEye).html.join('')}
         </button>
 
       </div>
+
+      <p
+        id="${id}-error"
+        class="form-field__error"
+        hidden
+      ></p>
 
     </div>
   `;
@@ -97,54 +116,75 @@ function renderPasswordField({
 export function renderChangePasswordPage() {
   const page = document.createElement('section');
 
-  page.className = 'animate-fade-up';
+  page.className =
+    'change-password-page animate-fade-up';
 
   page.innerHTML = `
-    <header style="margin-bottom: var(--space-6)">
+    <form
+      id="change-password-form"
+      class="form"
+      aria-labelledby="change-password-title"
+      novalidate
+    >
 
-      <h1>Cambiar contraseña</h1>
+      <header class="form-field">
 
-      <p style="
-        color: var(--color-text-secondary);
-        margin-top: var(--space-2);
-      ">
-        Actualiza tus credenciales de acceso.
-      </p>
+        <h1 id="change-password-title">
+          Cambiar contraseña
+        </h1>
 
-    </header>
+        <p>
+          Actualiza tus credenciales de acceso.
+        </p>
 
-    <form id="change-password-form" class="form">
+      </header>
 
       ${renderPasswordField({
         id: 'current-password',
         label: 'Contraseña actual',
         autocomplete: 'current-password',
-        minLength: 1,
+        placeholder: 'Introduce tu contraseña actual',
       })}
 
       ${renderPasswordField({
         id: 'new-password',
         label: 'Nueva contraseña',
         autocomplete: 'new-password',
-        minLength: authConfig.password.minLength,
+        placeholder: 'Introduce tu nueva contraseña',
       })}
 
       ${renderPasswordField({
         id: 'confirm-password',
         label: 'Confirmar nueva contraseña',
         autocomplete: 'new-password',
-        minLength: authConfig.password.minLength,
+        placeholder: 'Repite tu nueva contraseña',
       })}
 
-      <p class="form-field__hint">
-        La nueva contraseña debe contener al menos
-        ${authConfig.password.minLength} caracteres.
-      </p>
+      <div class="form-field">
+
+        <p class="form-field__label">
+          Requisitos de contraseña
+        </p>
+
+        <p class="form-field__hint">
+          Mínimo ${authConfig.password.minLength}
+          caracteres.
+        </p>
+
+        <p class="form-field__hint">
+          Debe ser diferente a la contraseña actual.
+        </p>
+
+        <p class="form-field__hint">
+          Las nuevas contraseñas deben coincidir.
+        </p>
+
+      </div>
 
       <p
         id="password-feedback"
-        role="status"
-        aria-live="polite"
+        class="form-field__error"
+        role="alert"
         hidden
       ></p>
 
@@ -169,18 +209,18 @@ export function renderChangePasswordPage() {
         </span>
 
         <span id="change-password-label">
-          Actualizar contraseña
+          Guardar contraseña
         </span>
 
       </button>
 
-      <a
-        href="/home"
-        class="btn btn--outline btn--block"
-        data-link
+      <button
+        id="cancel-password-change"
+        class="btn btn--ghost btn--block"
+        type="button"
       >
         Cancelar
-      </a>
+      </button>
 
     </form>
   `;
@@ -217,6 +257,10 @@ export function mountChangePasswordPage(page) {
     '#change-password-label'
   );
 
+  const cancelButton = page.querySelector(
+    '#cancel-password-change'
+  );
+
   const feedback = page.querySelector(
     '#password-feedback'
   );
@@ -225,15 +269,35 @@ export function mountChangePasswordPage(page) {
     'input, button'
   );
 
-  const passwordToggles = page.querySelectorAll(
+  const passwordToggles = form.querySelectorAll(
     '[data-password-toggle]'
   );
+
+  const passwordFields = [
+    currentPassword,
+    newPassword,
+    confirmPassword,
+  ];
 
   const initialUid =
     authService.getCurrentUser()?.uid;
 
   let disposed = false;
   let submitting = false;
+  let completed = false;
+
+  let successModal = null;
+
+  // ------------------------------------------------
+  // Session validation
+  // ------------------------------------------------
+
+  function hasValidSession() {
+    return Boolean(
+      initialUid &&
+      authService.getCurrentUser()?.uid === initialUid
+    );
+  }
 
   // ------------------------------------------------
   // Loading state
@@ -243,7 +307,7 @@ export function mountChangePasswordPage(page) {
     submitting = loading;
 
     controls.forEach((control) => {
-      control.disabled = loading;
+      control.disabled = loading || completed;
     });
 
     form.setAttribute(
@@ -257,23 +321,63 @@ export function mountChangePasswordPage(page) {
     );
 
     buttonLabel.textContent = loading
-      ? 'Actualizando...'
-      : 'Actualizar contraseña';
+      ? 'Guardando contraseña...'
+      : 'Guardar contraseña';
   }
 
   // ------------------------------------------------
-  // Feedback
+  // Field feedback
+  // ------------------------------------------------
+
+  function getFieldFeedback(field) {
+    return page.querySelector(
+      `#${field.id}-error`
+    );
+  }
+
+  function clearFieldError(field) {
+    const element = getFieldFeedback(field);
+
+    field.removeAttribute('aria-invalid');
+
+    element.textContent = '';
+    element.hidden = true;
+  }
+
+  function showFieldError(field, message) {
+    const element = getFieldFeedback(field);
+
+    field.setAttribute(
+      'aria-invalid',
+      'true'
+    );
+
+    element.textContent = message;
+    element.hidden = false;
+  }
+
+  function clearAllFieldErrors() {
+    passwordFields.forEach(clearFieldError);
+  }
+
+  // ------------------------------------------------
+  // General feedback
   // ------------------------------------------------
 
   function clearFeedback() {
-    feedback.hidden = true;
     feedback.textContent = '';
+    feedback.hidden = true;
   }
 
-  function showFeedback(message, isError) {
+  function showFeedback(message, isError = true) {
     feedback.className = isError
       ? 'form-field__error'
       : 'form-field__success';
+
+    feedback.setAttribute(
+      'role',
+      isError ? 'alert' : 'status'
+    );
 
     feedback.textContent = message;
     feedback.hidden = false;
@@ -284,21 +388,19 @@ export function mountChangePasswordPage(page) {
   // ------------------------------------------------
 
   function setVisibility(button, visible) {
-    const input = page.querySelector(
+    const field = page.querySelector(
       `#${button.dataset.passwordToggle}`
     );
 
-    input.type = visible
+    field.type = visible
       ? 'text'
       : 'password';
 
-    const action = visible
-      ? 'Ocultar'
-      : 'Mostrar';
-
     button.setAttribute(
       'aria-label',
-      `${action} ${button.dataset.fieldLabel}`
+      `${visible ? 'Ocultar' : 'Mostrar'} ${
+        button.dataset.fieldLabel
+      }`
     );
 
     button.innerHTML = icon(
@@ -307,15 +409,19 @@ export function mountChangePasswordPage(page) {
   }
 
   function handlePasswordToggle(event) {
+    if (disposed || submitting || completed) {
+      return;
+    }
+
     const button = event.currentTarget;
 
-    const input = page.querySelector(
+    const field = page.querySelector(
       `#${button.dataset.passwordToggle}`
     );
 
     setVisibility(
       button,
-      input.type === 'password'
+      field.type === 'password'
     );
   }
 
@@ -325,6 +431,122 @@ export function mountChangePasswordPage(page) {
     });
   }
 
+  function clearPasswords() {
+    passwordFields.forEach((field) => {
+      field.value = '';
+    });
+
+    hidePasswords();
+  }
+
+  // ------------------------------------------------
+  // Form validation
+  // ------------------------------------------------
+
+  function validateForm() {
+    clearAllFieldErrors();
+
+    let firstInvalidField = null;
+
+    function invalidate(field, message) {
+      showFieldError(field, message);
+
+      firstInvalidField ??= field;
+    }
+
+    // Current password
+
+    if (!currentPassword.value) {
+      invalidate(
+        currentPassword,
+        'Introduce tu contraseña actual.'
+      );
+    }
+
+    // New password
+
+    if (!newPassword.value) {
+      invalidate(
+        newPassword,
+        'Introduce tu nueva contraseña.'
+      );
+
+    } else {
+      try {
+        validatePassword(newPassword.value);
+
+        if (
+          currentPassword.value ===
+          newPassword.value
+        ) {
+          invalidate(
+            newPassword,
+            'La nueva contraseña debe ser diferente a la actual.'
+          );
+        }
+
+      } catch (error) {
+        invalidate(
+          newPassword,
+          getAuthErrorMessage(error)
+        );
+      }
+    }
+
+    // Password confirmation
+
+    if (!confirmPassword.value) {
+      invalidate(
+        confirmPassword,
+        'Confirma tu nueva contraseña.'
+      );
+
+    } else if (
+      newPassword.value !== confirmPassword.value
+    ) {
+      invalidate(
+        confirmPassword,
+        'Las contraseñas no coinciden.'
+      );
+    }
+
+    if (firstInvalidField) {
+      firstInvalidField.focus();
+
+      return false;
+    }
+
+    return true;
+  }
+
+  // ------------------------------------------------
+  // Success confirmation
+  // ------------------------------------------------
+
+  async function showSuccessModal() {
+    try {
+      successModal = createModal({
+        title: 'Contraseña actualizada',
+
+        description:
+          'Tu contraseña se actualizó correctamente. Utiliza tus nuevas credenciales en el próximo inicio de sesión.',
+
+        variant: MODAL_VARIANTS.SUCCESS,
+
+        confirmLabel: 'Continuar',
+
+        dismissible: true,
+      });
+
+      await successModal.open();
+
+    } finally {
+      successModal?.destroy();
+
+      successModal = null;
+    }
+  }
+
   // ------------------------------------------------
   // Change password
   // ------------------------------------------------
@@ -332,11 +554,21 @@ export function mountChangePasswordPage(page) {
   async function handleSubmit(event) {
     event.preventDefault();
 
-    if (submitting || disposed) {
+    if (disposed || submitting || completed) {
       return;
     }
 
     clearFeedback();
+
+    if (!hasValidSession()) {
+      await router.replace('/');
+
+      return;
+    }
+
+    if (!validateForm()) {
+      return;
+    }
 
     const credentials = {
       currentPassword: currentPassword.value,
@@ -344,6 +576,7 @@ export function mountChangePasswordPage(page) {
       confirmPassword: confirmPassword.value,
     };
 
+    hidePasswords();
     setLoading(true);
 
     try {
@@ -351,28 +584,36 @@ export function mountChangePasswordPage(page) {
         credentials
       );
 
-      if (
-        disposed ||
-        authService.getCurrentUser()?.uid !==
-          initialUid
-      ) {
-        return;
-      }
-
-      form.reset();
-
-      showFeedback(
-        'Tu contraseña se actualizó correctamente.',
-        false
-      );
-
     } catch (error) {
-      if (!disposed) {
-        showFeedback(
-          getAuthErrorMessage(error),
-          true
-        );
+      if (!disposed && hasValidSession()) {
+        const code =
+          error?.code || error?.message;
+
+        const message =
+          getAuthErrorMessage(error);
+
+        setLoading(false);
+
+        if (
+          code === 'auth/invalid-current-password' ||
+          code === 'auth/wrong-password' ||
+          code === 'auth/invalid-credential'
+        ) {
+          currentPassword.value = '';
+
+          showFieldError(
+            currentPassword,
+            'La contraseña actual es incorrecta.'
+          );
+
+          currentPassword.focus();
+
+        } else {
+          showFeedback(message);
+        }
       }
+
+      return;
 
     } finally {
       credentials.currentPassword = '';
@@ -380,13 +621,97 @@ export function mountChangePasswordPage(page) {
       credentials.confirmPassword = '';
 
       if (!disposed) {
-        currentPassword.value = '';
-        newPassword.value = '';
-        confirmPassword.value = '';
-
         hidePasswords();
         setLoading(false);
       }
+    }
+
+    if (disposed || !hasValidSession()) {
+      return;
+    }
+
+    // Firebase has successfully updated
+    // the authenticated user's password.
+
+    completed = true;
+
+    clearPasswords();
+    clearAllFieldErrors();
+
+    setLoading(false);
+
+    showFeedback(
+      'Tu contraseña se actualizó correctamente.',
+      false
+    );
+
+    // Modal errors must not be interpreted
+    // as password update errors.
+
+    try {
+      await showSuccessModal();
+
+    } catch (error) {
+      console.warn(
+        '[Natural Labs OS] Success modal error:',
+        error
+      );
+
+      if (!disposed) {
+        cancelButton.textContent = 'Continuar';
+        cancelButton.disabled = false;
+      }
+
+      return;
+    }
+
+    if (!disposed && hasValidSession()) {
+      try {
+        await router.replace('/home');
+
+      } catch (error) {
+        if (!disposed) {
+          cancelButton.textContent = 'Continuar';
+          cancelButton.disabled = false;
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------
+  // Cancel operation
+  // ------------------------------------------------
+
+  async function handleCancel() {
+    if (disposed || submitting) {
+      return;
+    }
+
+    clearPasswords();
+
+    await router.navigate('/home');
+  }
+
+  // ------------------------------------------------
+  // Input feedback
+  // ------------------------------------------------
+
+  function handleInput(event) {
+    const field = event.target;
+
+    if (!passwordFields.includes(field)) {
+      return;
+    }
+
+    clearFieldError(field);
+    clearFeedback();
+
+    if (field === currentPassword) {
+      clearFieldError(newPassword);
+    }
+
+    if (field === newPassword) {
+      clearFieldError(confirmPassword);
     }
   }
 
@@ -401,7 +726,12 @@ export function mountChangePasswordPage(page) {
 
   form.addEventListener(
     'input',
-    clearFeedback
+    handleInput
+  );
+
+  cancelButton.addEventListener(
+    'click',
+    handleCancel
   );
 
   passwordToggles.forEach((button) => {
@@ -413,14 +743,16 @@ export function mountChangePasswordPage(page) {
 
   // ------------------------------------------------
   // Page cleanup
-  // ------------------------------------------------
+  // --------------------------------------------------
 
   return function cleanup() {
     disposed = true;
 
-    currentPassword.value = '';
-    newPassword.value = '';
-    confirmPassword.value = '';
+    successModal?.destroy();
+
+    successModal = null;
+
+    clearPasswords();
 
     form.removeEventListener(
       'submit',
@@ -429,7 +761,12 @@ export function mountChangePasswordPage(page) {
 
     form.removeEventListener(
       'input',
-      clearFeedback
+      handleInput
+    );
+
+    cancelButton.removeEventListener(
+      'click',
+      handleCancel
     );
 
     passwordToggles.forEach((button) => {

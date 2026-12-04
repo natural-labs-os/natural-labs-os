@@ -1,0 +1,362 @@
+
+// ==================================================
+// NATURAL LABS OS
+// UI Components — Modal
+// ==================================================
+
+.modal {
+  --modal-icon-color: var(--color-primary);
+  --modal-icon-background: var(--color-surface-secondary);
+
+  position: fixed;
+  inset: 0;
+
+  box-sizing: border-box;
+
+  width: calc(100% - 2rem);
+  max-width: 28rem;
+  min-width: 0;
+
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+
+  margin: auto;
+  padding: 0;
+
+  overflow-x: hidden;
+  overflow-y: auto;
+
+  overscroll-behavior: contain;
+
+  background-color: var(--color-surface);
+  color: var(--color-text);
+
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+
+  box-shadow: var(--shadow-lg);
+
+  font-family: var(--font-family);
+
+  // ------------------------------------------------
+  // Box sizing
+  // ------------------------------------------------
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  // ------------------------------------------------
+  // Native dialog state
+  // ------------------------------------------------
+
+  &:not([open]) {
+    display: none;
+  }
+
+  &[open] {
+    animation:
+      modal-enter
+      var(--duration-normal)
+      var(--ease-enter)
+      both;
+  }
+
+  &::backdrop {
+    background-color: var(--color-overlay);
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  // ------------------------------------------------
+  // Panel
+  // ------------------------------------------------
+
+  &__panel {
+    display: grid;
+
+    grid-template-columns: minmax(0, 1fr);
+
+    gap: var(--space-5);
+
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+
+    padding: var(--space-5);
+
+    > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+  }
+
+  // ------------------------------------------------
+  // Header
+  // ------------------------------------------------
+
+  &__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+
+    gap: var(--space-4);
+
+    min-width: 0;
+  }
+
+  &__icon {
+    display: grid;
+    place-items: center;
+
+    flex-shrink: 0;
+
+    width: 3.5rem;
+    height: 3.5rem;
+
+    background-color: var(--modal-icon-background);
+    color: var(--modal-icon-color);
+
+    border-radius: var(--radius-lg);
+
+    font-size: var(--font-size-2xl);
+  }
+
+  &__close {
+    flex-shrink: 0;
+  }
+
+  // ------------------------------------------------
+  // Heading
+  // ------------------------------------------------
+
+  &__heading {
+    display: grid;
+
+    grid-template-columns: minmax(0, 1fr);
+
+    gap: var(--space-2);
+
+    min-width: 0;
+  }
+
+  &__title {
+    margin: 0;
+
+    color: var(--color-text);
+
+    font-size: var(--font-size-xl);
+    font-weight: var(--font-weight-bold);
+    line-height: var(--line-height-tight);
+
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  &__description {
+    margin: 0;
+
+    color: var(--color-text-secondary);
+
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-relaxed);
+
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  // ------------------------------------------------
+  // Content
+  // ------------------------------------------------
+
+  &__body {
+    display: grid;
+
+    grid-template-columns: minmax(0, 1fr);
+
+    gap: var(--space-3);
+
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+
+    padding-top: var(--space-4);
+
+    border-top: 1px solid var(--color-border);
+
+    color: var(--color-text-secondary);
+
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-relaxed);
+
+    overflow-wrap: anywhere;
+
+    > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .form {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    p,
+    a,
+    span {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    img,
+    video,
+    canvas {
+      max-width: 100%;
+      height: auto;
+    }
+  }
+
+  // ------------------------------------------------
+  // Buttons
+  // ------------------------------------------------
+
+  &__body,
+  &__footer {
+    .btn {
+      min-width: 0;
+      max-width: 100%;
+
+      height: auto;
+
+      white-space: normal;
+      overflow-wrap: anywhere;
+
+      text-align: center;
+    }
+
+    .btn--block {
+      width: 100%;
+    }
+  }
+
+  // ------------------------------------------------
+  // Actions
+  // ------------------------------------------------
+
+  &__footer {
+    display: flex;
+    flex-direction: column-reverse;
+
+    gap: var(--space-3);
+
+    width: 100%;
+    min-width: 0;
+
+    padding-top: var(--space-2);
+
+    .btn {
+      flex: 1 1 auto;
+    }
+  }
+
+  // ------------------------------------------------
+  // Variants
+  // ------------------------------------------------
+
+  &[data-variant="warning"] {
+    --modal-icon-color: var(--color-warning);
+    --modal-icon-background: var(--color-warning-soft);
+  }
+
+  &[data-variant="danger"] {
+    --modal-icon-color: var(--color-danger);
+    --modal-icon-background: var(--color-danger-soft);
+  }
+
+  &[data-variant="success"] {
+    --modal-icon-color: var(--color-success);
+    --modal-icon-background: var(--color-success-soft);
+  }
+}
+
+// --------------------------------------------------
+// Prevent background scrolling
+// --------------------------------------------------
+
+body:has(.modal[open]) {
+  overflow: hidden;
+}
+
+// --------------------------------------------------
+// Motion
+// --------------------------------------------------
+
+@keyframes modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+// --------------------------------------------------
+// Small mobile devices
+// --------------------------------------------------
+
+@media (max-width: 359px) {
+  .modal {
+    width: calc(100% - 1rem);
+
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
+
+    &__panel {
+      padding: var(--space-4);
+      gap: var(--space-4);
+    }
+
+    &__icon {
+      width: 3rem;
+      height: 3rem;
+    }
+  }
+}
+
+// --------------------------------------------------
+// Tablet and desktop
+// --------------------------------------------------
+
+@media (min-width: 480px) {
+  .modal {
+    &__panel {
+      padding: var(--space-8);
+    }
+
+    &__footer {
+      flex-direction: row;
+
+      .btn {
+        flex: 1 1 0;
+      }
+    }
+  }
+}
+
+// --------------------------------------------------
+// Accessibility
+// --------------------------------------------------
+
+@media (prefers-reduced-motion: reduce) {
+  .modal[open] {
+    animation: none;
+  }
+}

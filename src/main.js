@@ -21,19 +21,15 @@ import {
 } from '@fortawesome/fontawesome-svg-core';
 
 import {
-  faSun,
-  faMoon,
-  faDesktop,
   faRightFromBracket,
 } from '@fortawesome/free-solid-svg-icons';
 
 // --------------------------------------------------
-// CORE
+// Core
 // --------------------------------------------------
 
 import {
   themeManager,
-  THEMES,
 } from './core/theme-manager.js';
 
 import {
@@ -43,6 +39,16 @@ import {
 import {
   authGuard,
 } from './core/auth-guard.js';
+
+// --------------------------------------------------
+// Layouts
+// --------------------------------------------------
+
+import {
+  AUTH_LAYOUT_MODES,
+  renderAuthLayout,
+  setAuthLayoutMode,
+} from './layouts/auth-layout.js';
 
 // --------------------------------------------------
 // Configuration
@@ -77,9 +83,13 @@ config.autoAddCss = false;
 
 const app = document.querySelector('#app');
 
-let unsubscribeTheme = null;
+let layout = null;
+
 let unsubscribeAuth = null;
 let unregisterAuthGuard = null;
+
+let removeSessionListeners = null;
+let removeRouteListener = null;
 
 let previousUid = null;
 let disposed = false;
@@ -90,10 +100,9 @@ let disposed = false;
 
 async function bootstrap() {
   try {
-    app.textContent =
-      'Inicializando Natural Labs OS...';
-
     themeManager.init();
+
+    renderInitialization();
 
     firebaseService.init();
 
@@ -105,19 +114,16 @@ async function bootstrap() {
 
     renderApplication();
 
-    registerThemeControls();
-
     unregisterAuthGuard =
       router.beforeEach(authGuard);
 
     previousUid =
       authService.getCurrentUser()?.uid || null;
 
-    // init starts the router synchronously before
-    // resolving the initial page asynchronously.
+    registerRouteListener();
 
     const initialNavigation = router.init({
-      outlet: app.querySelector('#router-outlet'),
+      outlet: layout.querySelector('#router-outlet'),
       routes,
       fallback: fallbackRoute,
     });
@@ -151,189 +157,199 @@ async function bootstrap() {
 }
 
 // --------------------------------------------------
-// Temporary application container
+// Initialization screen
 // --------------------------------------------------
 
-function renderApplication() {
+function renderInitialization() {
   app.innerHTML = `
-    <main style="
-      max-width: 640px;
-      margin: 0 auto;
-      padding: var(--space-4);
-    ">
+    <main class="app-initialization">
 
-      <section style="
-        display: grid;
-        gap: var(--space-6);
-        padding: var(--space-6);
-        background: var(--color-surface);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-xl);
-        box-shadow: var(--shadow-md);
-      ">
+      <div
+        class="app-initialization__content"
+        role="status"
+        aria-live="polite"
+      >
 
-        <header>
+        <h1>Natural Labs OS</h1>
 
-          <p style="
-            color: var(--color-text-muted);
-            font-size: var(--font-size-xs);
-            font-weight: var(--font-weight-bold);
-          ">
-            APPLICATION CORE
-          </p>
+        <p class="app-initialization__message">
+          Inicializando aplicación...
+        </p>
 
-          <h2 style="
-            color: var(--color-primary);
-            font-size: var(--font-size-3xl);
-          ">
-            Natural Labs OS
-          </h2>
-
-          <p style="
-            color: var(--color-text-secondary);
-          ">
-            Authentication Module
-          </p>
-
-        </header>
-
-        <!-- Temporary authenticated controls -->
-
-        <section id="session-controls" hidden>
-
-          <div style="
-            display: grid;
-            gap: var(--space-3);
-          ">
-
-            <p
-              id="auth-state"
-              role="status"
-              style="
-                color: var(--color-success);
-                font-size: var(--font-size-sm);
-              "
-            ></p>
-
-            <nav
-              aria-label="Navegación de prueba"
-              style="
-                display: flex;
-                flex-wrap: wrap;
-                gap: var(--space-2);
-              "
-            >
-
-              <a
-                href="/home"
-                data-link
-                class="btn btn--secondary"
-              >
-                Inicio
-              </a>
-
-              <a
-                href="/demo"
-                data-link
-                class="btn btn--secondary"
-              >
-                Ruta privada
-              </a>
-
-              <a
-                href="/demo/123"
-                data-link
-                class="btn btn--secondary"
-              >
-                Ruta dinámica
-              </a>
-
-            </nav>
-
-          </div>
-
-        </section>
-
-        <!-- Router outlet -->
-
-        <div id="router-outlet"></div>
-
-        <!-- Logout -->
-
-        <section id="logout-panel" hidden>
-
-          <button
-            id="logout-button"
-            class="btn btn--outline btn--block"
-            type="button"
-          >
-            ${icon(faRightFromBracket).html.join('')}
-            Cerrar sesión
-          </button>
-
-          <p
-            id="session-error"
-            class="form-field__error"
-            role="alert"
-          ></p>
-
-        </section>
-
-        <!-- Theme controls -->
-
-        <section style="
-          padding-top: var(--space-4);
-          border-top: 1px solid var(--color-border);
-        ">
-
-          <h2>Apariencia</h2>
-
-          <div
-            role="group"
-            aria-label="Tema de apariencia"
-            style="
-              display: flex;
-              flex-wrap: wrap;
-              gap: var(--space-2);
-              margin-top: var(--space-3);
-            "
-          >
-
-            <button
-              class="btn btn--secondary"
-              type="button"
-              data-theme-option="${THEMES.LIGHT}"
-            >
-              ${icon(faSun).html.join('')}
-              Claro
-            </button>
-
-            <button
-              class="btn btn--secondary"
-              type="button"
-              data-theme-option="${THEMES.DARK}"
-            >
-              ${icon(faMoon).html.join('')}
-              Oscuro
-            </button>
-
-            <button
-              class="btn btn--secondary"
-              type="button"
-              data-theme-option="${THEMES.SYSTEM}"
-            >
-              ${icon(faDesktop).html.join('')}
-              Sistema
-            </button>
-
-          </div>
-
-        </section>
-
-      </section>
+      </div>
 
     </main>
   `;
+}
+
+// --------------------------------------------------
+// Application rendering
+// --------------------------------------------------
+
+function renderApplication() {
+  layout = renderAuthLayout();
+
+  app.replaceChildren(layout);
+
+  renderSessionControls();
+
+  updateLayoutMode();
+}
+
+// --------------------------------------------------
+// Temporary private controls
+// --------------------------------------------------
+
+function renderSessionControls() {
+  const container = layout.querySelector(
+    '.auth-layout__container'
+  );
+
+  const outlet = layout.querySelector(
+    '#router-outlet'
+  );
+
+  const navigation = document.createElement('nav');
+
+  navigation.id = 'session-controls';
+
+  navigation.className =
+    'app-session__navigation';
+
+  navigation.hidden = true;
+
+  navigation.setAttribute(
+    'aria-label',
+    'Navegación de prueba'
+  );
+
+  navigation.innerHTML = `
+    <a
+      href="/home"
+      class="btn btn--secondary"
+      data-link
+    >
+      Inicio
+    </a>
+
+    <a
+      href="/demo"
+      class="btn btn--secondary"
+      data-link
+    >
+      Ruta privada
+    </a>
+
+    <a
+      href="/demo/123"
+      class="btn btn--secondary"
+      data-link
+    >
+      Ruta dinámica
+    </a>
+  `;
+
+  container.insertBefore(
+    navigation,
+    outlet
+  );
+
+  const logoutPanel =
+    document.createElement('section');
+
+  logoutPanel.id = 'logout-panel';
+
+  logoutPanel.className =
+    'app-session__logout';
+
+  logoutPanel.hidden = true;
+
+  logoutPanel.innerHTML = `
+    <button
+      id="logout-button"
+      class="btn btn--outline btn--block"
+      type="button"
+    >
+
+      <span
+        class="btn__icon"
+        aria-hidden="true"
+      >
+        ${icon(faRightFromBracket).html.join('')}
+      </span>
+
+      Cerrar sesión
+
+    </button>
+
+    <p
+      id="session-error"
+      class="form-field__error"
+      role="alert"
+      hidden
+    ></p>
+  `;
+
+  outlet.after(logoutPanel);
+}
+
+// --------------------------------------------------
+// Layout synchronization
+// --------------------------------------------------
+
+function updateLayoutMode() {
+  if (!layout) {
+    return;
+  }
+
+  const authenticated =
+    Boolean(authService.getCurrentUser());
+
+  setAuthLayoutMode(
+    layout,
+
+    authenticated
+      ? AUTH_LAYOUT_MODES.APPLICATION
+      : AUTH_LAYOUT_MODES.AUTHENTICATION
+  );
+
+  const navigation =
+    layout.querySelector('#session-controls');
+
+  const logoutPanel =
+    layout.querySelector('#logout-panel');
+
+  if (navigation) {
+    navigation.hidden = !authenticated;
+  }
+
+  if (logoutPanel) {
+    logoutPanel.hidden = !authenticated;
+  }
+}
+
+// --------------------------------------------------
+// Route synchronization
+// --------------------------------------------------
+
+function registerRouteListener() {
+  function handleRouteChange() {
+    if (!disposed) {
+      updateLayoutMode();
+    }
+  }
+
+  window.addEventListener(
+    'nlos:route-change',
+    handleRouteChange
+  );
+
+  removeRouteListener = () => {
+    window.removeEventListener(
+      'nlos:route-change',
+      handleRouteChange
+    );
+  };
 }
 
 // --------------------------------------------------
@@ -341,22 +357,29 @@ function renderApplication() {
 // --------------------------------------------------
 
 function registerSessionControls() {
-  const sessionControls =
-    app.querySelector('#session-controls');
+  const logoutButton = layout.querySelector(
+    '#logout-button'
+  );
 
-  const logoutPanel =
-    app.querySelector('#logout-panel');
+  const errorElement = layout.querySelector(
+    '#session-error'
+  );
 
-  const logoutButton =
-    app.querySelector('#logout-button');
+  function clearError() {
+    errorElement.textContent = '';
+    errorElement.hidden = true;
+  }
 
-  const stateElement =
-    app.querySelector('#auth-state');
-
-  const errorElement =
-    app.querySelector('#session-error');
+  function showError(message) {
+    errorElement.textContent = message;
+    errorElement.hidden = false;
+  }
 
   function updateSession(snapshot) {
+    if (disposed) {
+      return;
+    }
+
     const authenticated =
       snapshot.authenticated;
 
@@ -368,16 +391,12 @@ function registerSessionControls() {
 
     previousUid = currentUid;
 
-    sessionControls.hidden = !authenticated;
-    logoutPanel.hidden = !authenticated;
-
     logoutButton.disabled = snapshot.busy;
 
-    stateElement.textContent =
-      snapshot.state;
+    updateLayoutMode();
 
     if (identityChanged) {
-      errorElement.textContent = '';
+      clearError();
 
       void router.replace(
         authenticated ? '/home' : '/'
@@ -385,73 +404,39 @@ function registerSessionControls() {
     }
   }
 
-  logoutButton.addEventListener(
-    'click',
-    async () => {
-      errorElement.textContent = '';
+  async function handleLogout() {
+    if (disposed) {
+      return;
+    }
 
-      try {
-        await authService.signOut();
+    clearError();
 
-      } catch (error) {
-        if (!disposed) {
-          errorElement.textContent =
-            getAuthErrorMessage(error);
-        }
+    try {
+      await authService.signOut();
+
+    } catch (error) {
+      if (!disposed) {
+        showError(
+          getAuthErrorMessage(error)
+        );
       }
     }
+  }
+
+  logoutButton.addEventListener(
+    'click',
+    handleLogout
   );
+
+  removeSessionListeners = () => {
+    logoutButton.removeEventListener(
+      'click',
+      handleLogout
+    );
+  };
 
   unsubscribeAuth =
     authService.subscribe(updateSession);
-}
-
-// --------------------------------------------------
-// Theme controls
-// --------------------------------------------------
-
-function registerThemeControls() {
-  const buttons = app.querySelectorAll(
-    '[data-theme-option]'
-  );
-
-  function updateThemeControls() {
-    const preference =
-      themeManager.getPreference();
-
-    buttons.forEach((button) => {
-      const isActive =
-        button.dataset.themeOption === preference;
-
-      button.classList.toggle(
-        'btn--accent',
-        isActive
-      );
-
-      button.classList.toggle(
-        'btn--secondary',
-        !isActive
-      );
-
-      button.setAttribute(
-        'aria-pressed',
-        String(isActive)
-      );
-    });
-  }
-
-  buttons.forEach((button) => {
-    button.addEventListener('click', () => {
-      themeManager.setTheme(
-        button.dataset.themeOption
-      );
-    });
-  });
-
-  unsubscribeTheme =
-    themeManager.subscribe(updateThemeControls);
-
-  updateThemeControls();
 }
 
 // --------------------------------------------------
@@ -460,28 +445,27 @@ function registerThemeControls() {
 
 function renderInitializationError() {
   app.innerHTML = `
-    <main style="
-      max-width: 600px;
-      margin: 0 auto;
-      padding: var(--space-6);
-    ">
+    <main class="app-initialization">
 
-      <h1 style="color: var(--color-danger)">
-        Error de inicialización
-      </h1>
+      <div class="app-initialization__content">
 
-      <p style="margin-top: var(--space-3)">
-        No se pudo iniciar Natural Labs OS.
-      </p>
+        <h1 class="app-initialization__error">
+          Error de inicialización
+        </h1>
 
-      <button
-        id="retry-initialization"
-        class="btn btn--primary"
-        type="button"
-        style="margin-top: var(--space-5)"
-      >
-        Reintentar
-      </button>
+        <p class="app-initialization__message">
+          No se pudo iniciar Natural Labs OS.
+        </p>
+
+        <button
+          id="retry-initialization"
+          class="btn btn--primary"
+          type="button"
+        >
+          Reintentar
+        </button>
+
+      </div>
 
     </main>
   `;
@@ -498,16 +482,22 @@ function renderInitializationError() {
 
 function cleanup() {
   unsubscribeAuth?.();
-  unsubscribeTheme?.();
   unregisterAuthGuard?.();
 
+  removeSessionListeners?.();
+  removeRouteListener?.();
+
   unsubscribeAuth = null;
-  unsubscribeTheme = null;
   unregisterAuthGuard = null;
+
+  removeSessionListeners = null;
+  removeRouteListener = null;
 
   router.destroy();
   authService.destroy();
   themeManager.destroy();
+
+  layout = null;
 }
 
 // --------------------------------------------------
