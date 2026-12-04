@@ -1,14 +1,9 @@
-
 /**
  * Natural Labs OS
  * Enterprise Operations System
  *
- * Application Routes
+ * Configuration — Routes
  */
-
-// --------------------------------------------------
-// Authentication modules
-// --------------------------------------------------
 
 import {
   renderLoginPage,
@@ -25,63 +20,43 @@ import {
   mountChangePasswordPage,
 } from '../modules/auth/change-password-page.js';
 
-// --------------------------------------------------
-// Services
-// --------------------------------------------------
+import {
+  renderSettingsPage,
+  mountSettingsPage,
+} from '../modules/settings/settings-page.js';
 
-import { authService } from '../services/auth-service.js';
+import {
+  sessionService,
+} from '../services/session-service.js';
 
 // --------------------------------------------------
-// Home page
+// Temporary home page
 // --------------------------------------------------
 
 function renderHomePage() {
   const page = document.createElement('section');
 
-  page.className = 'home-page';
+  page.className = 'home-page animate-fade-up';
 
-  page.innerHTML = `
-    <h1>Natural Labs OS</h1>
+  const heading = document.createElement('h1');
 
-    <p>Bienvenido al sistema.</p>
+  heading.textContent = 'Inicio';
 
-    <div class="session-information">
-      <p>
-        <strong>UID:</strong>
-        <span id="session-uid"></span>
-      </p>
+  const message = document.createElement('p');
 
-      <p>
-        <strong>Usuario:</strong>
-        <span id="session-email"></span>
-      </p>
-    </div>
+  const profile = sessionService.getCurrentProfile();
 
-    <p>
-      La gestión de roles y permisos se implementará
-      en la siguiente etapa.
-    </p>
+  message.textContent = profile
+    ? `Bienvenido, ${profile.displayName}.`
+    : 'Bienvenido a Natural Labs OS.';
 
-    <div class="home-actions">
-      <a href="/change-password" data-link>
-        Cambiar contraseña
-      </a>
-    </div>
-  `;
-
-  const user = authService.getCurrentUser();
-
-  page.querySelector('#session-uid').textContent =
-    user?.uid ?? 'No disponible';
-
-  page.querySelector('#session-email').textContent =
-    user?.email ?? 'No disponible';
+  page.append(heading, message);
 
   return page;
 }
 
 // --------------------------------------------------
-// Demo page
+// Temporary demonstration page
 // --------------------------------------------------
 
 function renderDemoPage(context) {
@@ -89,24 +64,24 @@ function renderDemoPage(context) {
 
   page.className = 'demo-page';
 
-  page.innerHTML = `
-    <h1>Página de demostración</h1>
+  const heading = document.createElement('h1');
 
-    <p id="demo-information"></p>
+  heading.textContent = 'Página de demostración';
 
-    <a href="/home" data-link>
-      Volver al inicio
-    </a>
-  `;
+  const information = document.createElement('p');
 
-  const information =
-    page.querySelector('#demo-information');
+  information.textContent = context?.params?.id
+    ? `Identificador: ${context.params.id}`
+    : 'Ruta privada de demostración.';
 
-  const id = context?.params?.id;
+  const back = document.createElement('a');
 
-  information.textContent = id
-    ? `Identificador: ${id}`
-    : 'Ruta de demostración del sistema.';
+  back.href = '/home';
+  back.dataset.link = '';
+  back.className = 'btn btn--secondary';
+  back.textContent = 'Volver al inicio';
+
+  page.append(heading, information, back);
 
   return page;
 }
@@ -121,143 +96,124 @@ function renderNotFoundPage() {
   page.className = 'not-found-page';
 
   page.innerHTML = `
-    <h1>404</h1>
+    <div class="form">
 
-    <h2>Página no encontrada</h2>
+      <h1>404</h1>
 
-    <p>
-      La página solicitada no existe
-      o no está disponible.
-    </p>
+      <h2>Página no encontrada</h2>
 
-    <a href="/home" data-link>
-      Volver al inicio
-    </a>
+      <p>
+        La página solicitada no está disponible.
+      </p>
+
+      <a
+        href="/home"
+        class="btn btn--secondary"
+        data-link
+      >
+        Volver al inicio
+      </a>
+
+    </div>
   `;
 
   return page;
 }
 
 // --------------------------------------------------
-// Application routes
+// Routes
 // --------------------------------------------------
 
 export const routes = [
 
-  // Login
   {
     name: 'login',
-
     path: '/',
-
     title: 'Iniciar sesión',
-
     meta: {
       requiresAuth: false,
       guestOnly: true,
     },
-
     render: renderLoginPage,
-
     mount: mountLoginPage,
   },
 
-  // Password recovery
   {
     name: 'recover-password',
-
     path: '/recover-password',
-
     title: 'Recuperar contraseña',
-
     meta: {
       requiresAuth: false,
       guestOnly: true,
     },
-
     render: renderRecoverPasswordPage,
-
     mount: mountRecoverPasswordPage,
   },
 
-  // Home
   {
     name: 'home',
-
     path: '/home',
-
     title: 'Inicio',
-
     meta: {
       requiresAuth: true,
     },
-
     render: renderHomePage,
   },
 
-  // Change password
   {
-    name: 'change-password',
-
-    path: '/change-password',
-
-    title: 'Cambiar contraseña',
-
+    name: 'settings',
+    path: '/settings',
+    title: 'Configuración',
     meta: {
       requiresAuth: true,
     },
+    render: renderSettingsPage,
+    mount: mountSettingsPage,
+  },
 
+  {
+    name: 'change-password',
+    path: '/change-password',
+    title: 'Cambiar contraseña',
+    meta: {
+      requiresAuth: true,
+    },
     render: renderChangePasswordPage,
-
     mount: mountChangePasswordPage,
   },
 
-  // Demo
   {
     name: 'demo',
-
     path: '/demo',
-
     title: 'Demostración',
-
     meta: {
       requiresAuth: true,
     },
-
     render: renderDemoPage,
   },
 
-  // Demo with dynamic parameters
   {
     name: 'demo-detail',
-
     path: '/demo/:id',
-
     title: 'Detalle de demostración',
-
     meta: {
       requiresAuth: true,
     },
-
     render: renderDemoPage,
   },
 
 ];
 
 // --------------------------------------------------
-// Fallback route
+// Fallback
 // --------------------------------------------------
 
 export const fallbackRoute = {
   name: 'not-found',
-
   path: '*',
-
   title: 'Página no encontrada',
-
   meta: {
     requiresAuth: true,
   },
-
   render: renderNotFoundPage,
 };

@@ -1,64 +1,147 @@
 
 /**
  * Natural Labs OS
- * CORE — Authentication Guard
+ * Enterprise Operations System
  *
- * Authentication-based route protection.
+ * Core — Authentication Guard
  */
 
 import {
-  authService,
-} from '../services/auth-service.js';
+  sessionService,
+  SESSION_STATES,
+} from '../services/session-service.js';
 
 // --------------------------------------------------
-// Authentication routes
+// Authentication Guard
 // --------------------------------------------------
-
-const AUTH_ROUTES = Object.freeze({
-  LOGIN: '/',
-  HOME: '/home',
-});
-
-// --------------------------------------------------
-// Authentication guard
-// --------------------------------------------------
-
-/**
- * Validates authentication requirements
- * before allowing route navigation.
- *
- * @param {Object} context
- * @returns {Promise<boolean|string>}
- */
 
 export async function authGuard(context) {
-  await authService.init();
 
-  if (!authService.isInitialized()) {
+  // ------------------------------------------------
+  // Route configuration
+  // ------------------------------------------------
+
+  const meta =
+    context?.meta ?? {};
+
+  const requiresAuth =
+    meta.requiresAuth !== false;
+
+  const guestOnly =
+    meta.guestOnly === true;
+
+  // ------------------------------------------------
+  // Session validation
+  // ------------------------------------------------
+
+  let session;
+
+  try {
+
+    session =
+      await sessionService.waitUntilSettled();
+
+  } catch (error) {
+
+    console.error(
+      '[Natural Labs OS] Session validation failed:',
+      error
+    );
+
     return false;
   }
 
-  const authenticated =
-    authService.isAuthenticated();
+  // ------------------------------------------------
+  // Public routes
+  // ------------------------------------------------
 
-  const requiresAuth =
-    context.meta?.requiresAuth !== false;
+  if (!requiresAuth) {
 
-  const guestOnly =
-    context.meta?.guestOnly === true;
+    if (
+      guestOnly &&
+      session.authorized
+    ) {
+      return '/home';
+    }
 
-  // Prevent authenticated users from
-  // accessing guest-only pages.
+    if (
+      guestOnly &&
+      session.authenticated
+    ) {
+      return false;
+    }
 
-  if (guestOnly && authenticated) {
-    return AUTH_ROUTES.HOME;
+    return true;
   }
 
-  // Protect private routes.
+  // ------------------------------------------------
+  // Unauthenticated session
+  // ------------------------------------------------
 
-  if (requiresAuth && !authenticated) {
-    return AUTH_ROUTES.LOGIN;
+  if (
+    !session.authenticated ||
+    session.state ===
+      SESSION_STATES.UNAUTHENTICATED
+  ) {
+    return '/';
   }
 
-  return true;
+  // ------------------------------------------------
+  // Initialization and loading
+  // ------------------------------------------------
+
+  if (
+    session.state ===
+      SESSION_STATES.INITIALIZING ||
+
+    session.state ===
+      SESSION_STATES.LOADING_PROFILE
+  ) {
+    return false;
+  }
+
+  // ------------------------------------------------
+  // Invalid enterprise session
+  // ------------------------------------------------
+
+  if (
+    session.state === SESSION_STATES.ERROR ||
+    !session.profile
+  ) {
+    return false;
+  }
+
+  // ------------------------------------------------
+  // Mandatory password change
+  // ------------------------------------------------
+
+  if (
+    session.state ===
+      SESSION_STATES.PASSWORD_CHANGE_REQUIRED ||
+
+    session.requiresPasswordChange
+  ) {
+
+    // Restricted until the mandatory password
+    // change workflow is implemented.
+
+    return false;
+  }
+
+  // ------------------------------------------------
+  // Authorized enterprise session
+  // ------------------------------------------------
+
+  if (
+    session.state === SESSION_STATES.READY &&
+    session.authorized
+  ) {
+    return true;
+  }
+
+  // ------------------------------------------------
+  // Default deny
+  // ------------------------------------------------
+
+  return false;
 }

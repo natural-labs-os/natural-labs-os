@@ -1,0 +1,186 @@
+// ==================================================
+// NATURAL LABS OS
+// Layouts — Application
+// ==================================================
+
+.app-layout {
+
+  // ------------------------------------------------
+  // Layout tokens
+  // ------------------------------------------------
+
+  --app-sidebar-width: 272px;
+  --app-sidebar-collapsed-width: 80px;
+
+  --app-mobile-navigation-height: 64px;
+
+  --app-content-padding: var(--space-6);
+
+  --app-sidebar-z-index: 40;
+  --app-overlay-z-index: 30;
+
+  // ------------------------------------------------
+  // Base layout
+  // ------------------------------------------------
+
+  box-sizing: border-box;
+
+  position: relative;
+
+  display: grid;
+
+  grid-template-columns:
+    var(--app-sidebar-width)
+    minmax(0, 1fr);
+
+  grid-template-rows: minmax(0, 1fr);
+
+  width: 100%;
+  max-width: 100%;
+
+  height: 100vh;
+  height: 100dvh;
+
+  min-width: 0;
+  min-height: 0;
+
+  overflow: hidden;
+
+  background-color: var(--color-background);
+  color: var(--color-text);
+
+  // ------------------------------------------------
+  // Navigation container
+  // ------------------------------------------------
+
+  &__navigation {
+    box-sizing: border-box;
+
+    position: relative;
+
+    min-width: 0;
+    min-height: 0;
+
+    width: 100%;
+    height: 100%;
+
+    background-color: var(--brand-primary);
+  }
+
+  // ------------------------------------------------
+  // Main content
+  // ------------------------------------------------
+
+  &__content {
+    box-sizing: border-box;
+
+    position: relative;
+
+    width: 100%;
+    max-width: 100%;
+
+    min-width: 0;
+    min-height: 0;
+
+    padding: var(--app-content-padding);
+
+    overflow-x: hidden;
+    overflow-y: auto;
+
+    overscroll-behavior: contain;
+
+    scrollbar-gutter: stable;
+
+    background-color: var(--color-background);
+
+    &:focus {
+      outline: none;
+    }
+  }
+
+  // ------------------------------------------------
+  // Collapsed navigation
+  // ------------------------------------------------
+
+  &[data-sidebar-mode="collapsed"] {
+    grid-template-columns:
+      var(--app-sidebar-collapsed-width)
+      minmax(0, 1fr);
+  }
+
+  // ------------------------------------------------
+  // Desktop
+  // ------------------------------------------------
+
+  @media (min-width: 1200px) {
+    transition:
+      grid-template-columns
+      var(--duration-normal)
+      var(--ease-enter);
+  }
+
+  // ------------------------------------------------
+  // Tablet
+  // ------------------------------------------------
+
+  @media
+    (min-width: 768px)
+    and
+    (max-width: 1199.98px) {
+
+    --app-sidebar-width:
+      var(--app-sidebar-collapsed-width);
+
+    --app-content-padding:
+      var(--space-4);
+  }
+
+  // ------------------------------------------------
+  // Mobile
+  // ------------------------------------------------
+
+  @media (max-width: 767.98px) {
+
+    --app-content-padding:
+      var(--space-4);
+
+    grid-template-columns:
+      minmax(0, 1fr);
+
+    grid-template-rows:
+      var(--app-mobile-navigation-height)
+      minmax(0, 1fr);
+
+    &[data-sidebar-mode="collapsed"] {
+      grid-template-columns:
+        minmax(0, 1fr);
+    }
+
+    &__navigation {
+      height: var(--app-mobile-navigation-height);
+    }
+
+    &__content {
+      scrollbar-gutter: auto;
+    }
+  }
+
+  // ------------------------------------------------
+  // Small mobile devices
+  // ------------------------------------------------
+
+  @media (max-width: 359px) {
+    --app-content-padding:
+      var(--space-3);
+  }
+}
+
+// ==================================================
+// Accessibility
+// ==================================================
+
+@media (prefers-reduced-motion: reduce) {
+  .app-layout {
+    transition: none;
+  }
+}

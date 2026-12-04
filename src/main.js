@@ -1,4 +1,3 @@
-
 /**
  * Natural Labs OS
  * Enterprise Operations System
@@ -7,11 +6,10 @@
  */
 
 // --------------------------------------------------
-// Visual dependencies
+// External dependencies
 // --------------------------------------------------
 
 import '@fontsource-variable/manrope';
-import './styles/main.scss';
 
 import '@fortawesome/fontawesome-svg-core/styles.css';
 
@@ -22,7 +20,15 @@ import {
 
 import {
   faRightFromBracket,
+  faRotateRight,
+  faShieldHalved,
 } from '@fortawesome/free-solid-svg-icons';
+
+// --------------------------------------------------
+// Global application styles
+// --------------------------------------------------
+
+import './styles/main.scss';
 
 // --------------------------------------------------
 // Core
@@ -40,15 +46,22 @@ import {
   authGuard,
 } from './core/auth-guard.js';
 
+import {
+  appShellController,
+} from './core/app-shell-controller.js';
+
 // --------------------------------------------------
 // Layouts
 // --------------------------------------------------
 
 import {
-  AUTH_LAYOUT_MODES,
   renderAuthLayout,
-  setAuthLayoutMode,
 } from './layouts/auth-layout.js';
+
+import {
+  renderAppLayout,
+  getAppLayoutElements,
+} from './layouts/app-layout.js';
 
 // --------------------------------------------------
 // Configuration
@@ -75,23 +88,52 @@ import {
   authService,
 } from './services/auth-service.js';
 
+import {
+  sessionService,
+  SESSION_STATES,
+} from './services/session-service.js';
+
 // --------------------------------------------------
-// Application state
+// Font Awesome
 // --------------------------------------------------
 
 config.autoAddCss = false;
 
+// --------------------------------------------------
+// Application state
+// --------------------------------------------------
+
 const app = document.querySelector('#app');
 
-let layout = null;
+let authLayout = null;
+let appLayout = null;
+let appElements = null;
+let activeLayout = null;
 
+let outlet = null;
+
+let authOutletAnchor = null;
+let appOutletAnchor = null;
+
+let authOutletClass = '';
+
+let restrictedPanel = null;
+let restrictedLogoutPanel = null;
+let retryButton = null;
+
+let unsubscribeSession = null;
 let unsubscribeAuth = null;
 let unregisterAuthGuard = null;
 
-let removeSessionListeners = null;
+let removeControlListeners = null;
 let removeRouteListener = null;
 
+let routerInitialized = false;
+let navigationVersion = 0;
+
+let previousSessionState = null;
 let previousUid = null;
+
 let disposed = false;
 
 // --------------------------------------------------
@@ -108,32 +150,73 @@ async function bootstrap() {
 
     await authService.init();
 
+    await sessionService.init();
+
+    await sessionService.waitUntilSettled();
+
     if (disposed) {
       return;
     }
 
-    renderApplication();
+    prepareLayouts();
+
+    appShellController.init({
+      layout: appLayout,
+    });
+
+    registerSessionControls();
+    registerRouteListener();
 
     unregisterAuthGuard =
       router.beforeEach(authGuard);
 
-    previousUid =
-      authService.getCurrentUser()?.uid || null;
+    const initialSession =
+      sessionService.getSnapshot();
 
-    registerRouteListener();
+    previousSessionState =
+      initialSession.state;
+
+    previousUid =
+      initialSession.profile?.uid ?? null;
+
+    applySessionState(initialSession, {
+      pendingNavigation: true,
+    });
+
+    const initialVersion = navigationVersion;
 
     const initialNavigation = router.init({
-      outlet: layout.querySelector('#router-outlet'),
+      outlet,
       routes,
       fallback: fallbackRoute,
     });
 
-    registerSessionControls();
+    routerInitialized = true;
+
+    registerSessionObserver();
 
     await initialNavigation;
 
-    if (disposed) {
-      return;
+    if (
+      !disposed &&
+      initialVersion === navigationVersion
+    ) {
+      const session =
+        sessionService.getSnapshot();
+
+      if (
+        (session.authorized ||
+          session.state === SESSION_STATES.UNAUTHENTICATED) &&
+        !router.getCurrentRoute()
+      ) {
+        throw new Error(
+          'app/initial-navigation-failed'
+        );
+      }
+
+      synchronizeRoute();
+
+      applySessionState(session);
     }
 
     console.info(
@@ -146,7 +229,7 @@ async function bootstrap() {
     }
 
     console.error(
-      '[Natural Labs OS] Initialization error:',
+      '[Natural Labs OS] Initialization failed:',
       error
     );
 
@@ -161,170 +244,496 @@ async function bootstrap() {
 // --------------------------------------------------
 
 function renderInitialization() {
-  app.innerHTML = `
-    <main class="app-initialization">
+  const container = document.createElement('main');
 
-      <div
-        class="app-initialization__content"
-        role="status"
-        aria-live="polite"
-      >
+  container.className = 'app-initialization';
 
-        <h1>Natural Labs OS</h1>
+  container.innerHTML = `
+    <div class="app-initialization__content">
 
-        <p class="app-initialization__message">
-          Inicializando aplicación...
-        </p>
+      <h1>Natural Labs OS</h1>
 
-      </div>
+      <p role="status">
+        Inicializando aplicación...
+      </p>
 
-    </main>
+    </div>
   `;
+
+  app.replaceChildren(container);
 }
 
 // --------------------------------------------------
-// Application rendering
+// Prepare layouts
 // --------------------------------------------------
 
-function renderApplication() {
-  layout = renderAuthLayout();
+function prepareLayouts() {
+  authLayout = renderAuthLayout();
 
-  app.replaceChildren(layout);
+  appLayout = renderAppLayout();
 
-  renderSessionControls();
+  appElements = getAppLayoutElements(appLayout);
 
-  updateLayoutMode();
-}
-
-// --------------------------------------------------
-// Temporary private controls
-// --------------------------------------------------
-
-function renderSessionControls() {
-  const container = layout.querySelector(
-    '.auth-layout__container'
-  );
-
-  const outlet = layout.querySelector(
+  outlet = authLayout.querySelector(
     '#router-outlet'
   );
 
-  const navigation = document.createElement('nav');
+  if (!outlet) {
+    throw new Error(
+      'app/router-outlet-not-found'
+    );
+  }
 
-  navigation.id = 'session-controls';
+  authOutletClass = outlet.className;
 
-  navigation.className =
-    'app-session__navigation';
-
-  navigation.hidden = true;
-
-  navigation.setAttribute(
-    'aria-label',
-    'Navegación de prueba'
+  authOutletAnchor = document.createComment(
+    'auth-outlet'
   );
 
-  navigation.innerHTML = `
-    <a
-      href="/home"
-      class="btn btn--secondary"
-      data-link
-    >
-      Inicio
-    </a>
-
-    <a
-      href="/demo"
-      class="btn btn--secondary"
-      data-link
-    >
-      Ruta privada
-    </a>
-
-    <a
-      href="/demo/123"
-      class="btn btn--secondary"
-      data-link
-    >
-      Ruta dinámica
-    </a>
-  `;
-
-  container.insertBefore(
-    navigation,
-    outlet
+  appOutletAnchor = document.createComment(
+    'app-outlet'
   );
 
-  const logoutPanel =
+  outlet.before(authOutletAnchor);
+
+  appElements.outlet.replaceWith(
+    appOutletAnchor
+  );
+
+  renderRestrictedPanel();
+  renderRestrictedLogout();
+}
+
+// --------------------------------------------------
+// Shared Router Outlet
+// --------------------------------------------------
+
+function mountAuthLayout() {
+  if (activeLayout === authLayout) {
+    return;
+  }
+
+  outlet.className = authOutletClass;
+
+  outlet.removeAttribute('role');
+  outlet.removeAttribute('data-app-outlet');
+
+  authOutletAnchor.after(outlet);
+
+  app.replaceChildren(authLayout);
+
+  activeLayout = authLayout;
+}
+
+function mountAppLayout() {
+  if (activeLayout === appLayout) {
+    return;
+  }
+
+  outlet.className = 'app-layout__content';
+
+  outlet.setAttribute('role', 'main');
+  outlet.setAttribute('data-app-outlet', '');
+  outlet.setAttribute('tabindex', '-1');
+
+  appOutletAnchor.after(outlet);
+
+  app.replaceChildren(appLayout);
+
+  activeLayout = appLayout;
+}
+
+// --------------------------------------------------
+// Element visibility
+// --------------------------------------------------
+
+function setElementHidden(element, hidden) {
+  if (!element) {
+    return;
+  }
+
+  element.hidden = Boolean(hidden);
+  element.inert = Boolean(hidden);
+
+  if (hidden) {
+    element.style.setProperty(
+      'display',
+      'none',
+      'important'
+    );
+
+  } else {
+    element.style.removeProperty('display');
+  }
+}
+
+// --------------------------------------------------
+// Restricted access panel
+// --------------------------------------------------
+
+function renderRestrictedPanel() {
+  restrictedPanel =
     document.createElement('section');
 
-  logoutPanel.id = 'logout-panel';
+  restrictedPanel.className = 'form';
 
-  logoutPanel.className =
-    'app-session__logout';
+  restrictedPanel.setAttribute(
+    'aria-labelledby',
+    'restricted-title'
+  );
 
-  logoutPanel.hidden = true;
+  restrictedPanel.innerHTML = `
+    <div class="form-field">
 
-  logoutPanel.innerHTML = `
+      <span aria-hidden="true">
+        ${icon(faShieldHalved).html.join('')}
+      </span>
+
+      <h1 id="restricted-title">
+        Acceso restringido
+      </h1>
+
+      <p
+        id="restricted-message"
+        role="status"
+      ></p>
+
+    </div>
+
     <button
-      id="logout-button"
-      class="btn btn--outline btn--block"
+      id="retry-session-button"
+      class="btn btn--secondary btn--block"
       type="button"
     >
+      <span class="btn__icon" aria-hidden="true">
+        ${icon(faRotateRight).html.join('')}
+      </span>
 
-      <span
-        class="btn__icon"
-        aria-hidden="true"
-      >
+      <span>Reintentar</span>
+    </button>
+  `;
+
+  outlet.after(restrictedPanel);
+
+  retryButton = restrictedPanel.querySelector(
+    '#retry-session-button'
+  );
+
+  setElementHidden(
+    restrictedPanel,
+    true
+  );
+}
+
+// --------------------------------------------------
+// Restricted logout
+// --------------------------------------------------
+
+function renderRestrictedLogout() {
+  restrictedLogoutPanel =
+    document.createElement('section');
+
+  restrictedLogoutPanel.className =
+    'app-session__logout';
+
+  restrictedLogoutPanel.innerHTML = `
+    <button
+      class="btn btn--outline btn--block"
+      type="button"
+      data-session-logout
+    >
+      <span class="btn__icon" aria-hidden="true">
         ${icon(faRightFromBracket).html.join('')}
       </span>
 
-      Cerrar sesión
-
+      <span>Cerrar sesión</span>
     </button>
 
     <p
-      id="session-error"
       class="form-field__error"
+      data-session-error
       role="alert"
       hidden
     ></p>
   `;
 
-  outlet.after(logoutPanel);
+  restrictedPanel.after(
+    restrictedLogoutPanel
+  );
+
+  setElementHidden(
+    restrictedLogoutPanel,
+    true
+  );
 }
 
 // --------------------------------------------------
-// Layout synchronization
+// Session presentation
 // --------------------------------------------------
 
-function updateLayoutMode() {
-  if (!layout) {
+function applySessionState(
+  session,
+  { pendingNavigation = false } = {}
+) {
+  if (disposed || !outlet) {
     return;
   }
 
-  const authenticated =
-    Boolean(authService.getCurrentUser());
+  const authorized = session.authorized;
 
-  setAuthLayoutMode(
-    layout,
+  const unauthenticated =
+    session.state === SESSION_STATES.UNAUTHENTICATED;
 
-    authenticated
-      ? AUTH_LAYOUT_MODES.APPLICATION
-      : AUTH_LAYOUT_MODES.AUTHENTICATION
+  const restricted =
+    !authorized && !unauthenticated;
+
+  // Prevent previous content from being
+  // displayed during session transitions.
+
+  setElementHidden(outlet, true);
+
+  setElementHidden(
+    appElements.navigation,
+    true
   );
 
-  const navigation =
-    layout.querySelector('#session-controls');
+  if (authorized) {
+    mountAppLayout();
 
-  const logoutPanel =
-    layout.querySelector('#logout-panel');
+    appShellController.setProfile(
+      session.profile
+    );
 
-  if (navigation) {
-    navigation.hidden = !authenticated;
+  } else {
+    appShellController.clear();
+
+    mountAuthLayout();
   }
 
-  if (logoutPanel) {
-    logoutPanel.hidden = !authenticated;
+  setElementHidden(
+    restrictedPanel,
+    !restricted
+  );
+
+  setElementHidden(
+    restrictedLogoutPanel,
+    !restricted || !session.authenticated
+  );
+
+  setElementHidden(
+    retryButton,
+    session.loading
+  );
+
+  retryButton.disabled = session.loading;
+
+  if (
+    (authorized || unauthenticated) &&
+    !pendingNavigation
+  ) {
+    setElementHidden(
+      outlet,
+      false
+    );
+  }
+
+  setElementHidden(
+    appElements.navigation,
+    !authorized || pendingNavigation
+  );
+
+  if (authorized && !pendingNavigation) {
+    appShellController.closeMobileSidebar({
+      restoreFocus: false,
+    });
+  }
+
+  updateLogoutButtons();
+
+  if (restricted) {
+    updateRestrictedMessage(session);
+  }
+}
+
+// --------------------------------------------------
+// Restricted session messages
+// --------------------------------------------------
+
+function updateRestrictedMessage(session) {
+  const title = restrictedPanel.querySelector(
+    '#restricted-title'
+  );
+
+  const message = restrictedPanel.querySelector(
+    '#restricted-message'
+  );
+
+  switch (session.state) {
+
+    case SESSION_STATES.INITIALIZING:
+    case SESSION_STATES.LOADING_PROFILE:
+
+      title.textContent = 'Validando sesión';
+
+      message.textContent =
+        'Estamos verificando tu perfil empresarial.';
+
+      break;
+
+    case SESSION_STATES.PASSWORD_CHANGE_REQUIRED:
+
+      title.textContent =
+        'Actualización de contraseña requerida';
+
+      message.textContent =
+        'Tu cuenta requiere actualizar su contraseña. Comunícate con tu administrador.';
+
+      break;
+
+    case SESSION_STATES.ERROR:
+
+      title.textContent =
+        'Acceso restringido';
+
+      message.textContent =
+        session.error?.message ??
+        'No se pudo validar tu perfil empresarial.';
+
+      break;
+
+    default:
+
+      title.textContent =
+        'Acceso restringido';
+
+      message.textContent =
+        'No se pudo autorizar tu sesión.';
+
+      break;
+  }
+}
+
+// --------------------------------------------------
+// Session lifecycle observer
+// --------------------------------------------------
+
+function registerSessionObserver() {
+  unsubscribeSession =
+    sessionService.subscribe((session) => {
+      if (disposed) {
+        return;
+      }
+
+      const currentUid =
+        session.profile?.uid ?? null;
+
+      const stateChanged =
+        previousSessionState !== session.state;
+
+      const identityChanged =
+        previousUid !== currentUid;
+
+      if (!stateChanged && !identityChanged) {
+        if (session.authorized) {
+          appShellController.setProfile(
+            session.profile
+          );
+        }
+
+        return;
+      }
+
+      previousSessionState = session.state;
+      previousUid = currentUid;
+
+      navigationVersion += 1;
+
+      clearSessionError();
+
+      const canNavigate =
+        session.authorized ||
+        session.state ===
+          SESSION_STATES.UNAUTHENTICATED;
+
+      applySessionState(session, {
+        pendingNavigation: canNavigate,
+      });
+
+      if (!routerInitialized || !canNavigate) {
+        return;
+      }
+
+      const target =
+        session.authorized ? '/home' : '/';
+
+      void navigateSafely(target);
+    });
+}
+
+// --------------------------------------------------
+// Session navigation
+// --------------------------------------------------
+
+async function navigateSafely(path) {
+  const version = ++navigationVersion;
+
+  try {
+    await router.replace(path);
+
+    if (
+      disposed ||
+      version !== navigationVersion
+    ) {
+      return;
+    }
+
+    const currentRoute =
+      router.getCurrentRoute();
+
+    const session =
+      sessionService.getSnapshot();
+
+    if (
+      currentRoute?.path !== path ||
+      (
+        path === '/home' &&
+        !session.authorized
+      ) ||
+      (
+        path === '/' &&
+        session.state !==
+          SESSION_STATES.UNAUTHENTICATED
+      )
+    ) {
+      throw new Error(
+        'app/session-navigation-failed'
+      );
+    }
+
+    synchronizeRoute();
+
+    applySessionState(session);
+
+  } catch (error) {
+    if (
+      disposed ||
+      version !== navigationVersion
+    ) {
+      return;
+    }
+
+    console.error(
+      '[Natural Labs OS] Navigation failed:',
+      error
+    );
+
+    setElementHidden(outlet, true);
+
+    appShellController.clear();
+
+    cleanup();
+
+    renderInitializationError();
   }
 }
 
@@ -332,12 +741,34 @@ function updateLayoutMode() {
 // Route synchronization
 // --------------------------------------------------
 
-function registerRouteListener() {
-  function handleRouteChange() {
-    if (!disposed) {
-      updateLayoutMode();
-    }
+function synchronizeRoute() {
+  if (
+    disposed ||
+    !sessionService.isAuthorized()
+  ) {
+    return;
   }
+
+  const currentRoute =
+    router.getCurrentRoute();
+
+  if (!currentRoute?.path) {
+    return;
+  }
+
+  appShellController.closeMobileSidebar({
+    restoreFocus: false,
+  });
+
+  appShellController.setActivePath(
+    currentRoute.path
+  );
+}
+
+function registerRouteListener() {
+  const handleRouteChange = () => {
+    synchronizeRoute();
+  };
 
   window.addEventListener(
     'nlos:route-change',
@@ -353,127 +784,196 @@ function registerRouteListener() {
 }
 
 // --------------------------------------------------
-// Session synchronization
+// Session controls
 // --------------------------------------------------
 
 function registerSessionControls() {
-  const logoutButton = layout.querySelector(
-    '#logout-button'
-  );
-
-  const errorElement = layout.querySelector(
-    '#session-error'
-  );
-
-  function clearError() {
-    errorElement.textContent = '';
-    errorElement.hidden = true;
-  }
-
-  function showError(message) {
-    errorElement.textContent = message;
-    errorElement.hidden = false;
-  }
-
-  function updateSession(snapshot) {
-    if (disposed) {
-      return;
-    }
-
-    const authenticated =
-      snapshot.authenticated;
-
-    const currentUid =
-      snapshot.user?.uid || null;
-
-    const identityChanged =
-      previousUid !== currentUid;
-
-    previousUid = currentUid;
-
-    logoutButton.disabled = snapshot.busy;
-
-    updateLayoutMode();
-
-    if (identityChanged) {
-      clearError();
-
-      void router.replace(
-        authenticated ? '/home' : '/'
-      );
-    }
-  }
-
-  async function handleLogout() {
-    if (disposed) {
-      return;
-    }
-
-    clearError();
+  const handleLogout = async () => {
+    clearSessionError();
 
     try {
       await authService.signOut();
 
     } catch (error) {
       if (!disposed) {
-        showError(
+        showSessionError(
           getAuthErrorMessage(error)
         );
       }
+
+    } finally {
+      if (!disposed) {
+        updateLogoutButtons();
+      }
     }
-  }
-
-  logoutButton.addEventListener(
-    'click',
-    handleLogout
-  );
-
-  removeSessionListeners = () => {
-    logoutButton.removeEventListener(
-      'click',
-      handleLogout
-    );
   };
 
-  unsubscribeAuth =
-    authService.subscribe(updateSession);
+  const handleRetry = async () => {
+    clearSessionError();
+
+    retryButton.disabled = true;
+
+    try {
+      await sessionService.refresh();
+
+    } catch (error) {
+      console.error(
+        '[Natural Labs OS] Session refresh failed:',
+        error
+      );
+
+      if (!disposed) {
+        showSessionError(
+          'No se pudo validar la sesión.'
+        );
+      }
+
+    } finally {
+      if (!disposed && retryButton) {
+        retryButton.disabled =
+          sessionService.getSnapshot().loading;
+      }
+    }
+  };
+
+  const handleClick = (event) => {
+    const target =
+      event.target instanceof Element
+        ? event.target
+        : null;
+
+    const logoutControl =
+      target?.closest('[data-session-logout]');
+
+    if (
+      logoutControl &&
+      !logoutControl.disabled &&
+      !authService.getSnapshot().busy
+    ) {
+      void handleLogout();
+    }
+  };
+
+  app.addEventListener(
+    'click',
+    handleClick
+  );
+
+  retryButton.addEventListener(
+    'click',
+    handleRetry
+  );
+
+  unsubscribeAuth = authService.subscribe(() => {
+    if (!disposed) {
+      updateLogoutButtons();
+    }
+  });
+
+  removeControlListeners = () => {
+    app.removeEventListener(
+      'click',
+      handleClick
+    );
+
+    retryButton?.removeEventListener(
+      'click',
+      handleRetry
+    );
+  };
 }
 
 // --------------------------------------------------
-// Initialization error
+// Logout state
+// --------------------------------------------------
+
+function updateLogoutButtons() {
+  const busy = authService.getSnapshot().busy;
+
+  appShellController.setBusy(busy);
+
+  for (const layout of [authLayout, appLayout]) {
+    layout
+      ?.querySelectorAll('[data-session-logout]')
+      .forEach((button) => {
+        button.disabled = busy;
+      });
+  }
+}
+
+// --------------------------------------------------
+// Session feedback
+// --------------------------------------------------
+
+function clearSessionError() {
+  for (const layout of [authLayout, appLayout]) {
+    layout
+      ?.querySelectorAll('[data-session-error]')
+      .forEach((element) => {
+        element.textContent = '';
+
+        setElementHidden(
+          element,
+          true
+        );
+      });
+  }
+}
+
+function showSessionError(message) {
+  const error = activeLayout?.querySelector(
+    '[data-session-error]'
+  );
+
+  if (!error) {
+    return;
+  }
+
+  error.textContent = message;
+
+  setElementHidden(
+    error,
+    false
+  );
+}
+
+// --------------------------------------------------
+// Initialization failure
 // --------------------------------------------------
 
 function renderInitializationError() {
-  app.innerHTML = `
-    <main class="app-initialization">
+  const container = document.createElement('main');
 
-      <div class="app-initialization__content">
+  container.className = 'app-initialization';
 
-        <h1 class="app-initialization__error">
-          Error de inicialización
-        </h1>
+  container.innerHTML = `
+    <div class="app-initialization__content">
 
-        <p class="app-initialization__message">
-          No se pudo iniciar Natural Labs OS.
-        </p>
+      <h1>Natural Labs OS</h1>
 
-        <button
-          id="retry-initialization"
-          class="btn btn--primary"
-          type="button"
-        >
-          Reintentar
-        </button>
+      <p role="alert">
+        No se pudo cargar la aplicación.
+      </p>
 
-      </div>
+      <button
+        class="btn btn--accent btn--block"
+        type="button"
+      >
+        Reintentar
+      </button>
 
-    </main>
+    </div>
   `;
 
-  app.querySelector('#retry-initialization')
+  container
+    .querySelector('button')
     .addEventListener('click', () => {
       window.location.reload();
     });
+
+  app.replaceChildren(container);
+
+  activeLayout = null;
 }
 
 // --------------------------------------------------
@@ -481,27 +981,52 @@ function renderInitializationError() {
 // --------------------------------------------------
 
 function cleanup() {
+  navigationVersion += 1;
+
+  unsubscribeSession?.();
   unsubscribeAuth?.();
   unregisterAuthGuard?.();
 
-  removeSessionListeners?.();
+  removeControlListeners?.();
   removeRouteListener?.();
 
+  unsubscribeSession = null;
   unsubscribeAuth = null;
   unregisterAuthGuard = null;
 
-  removeSessionListeners = null;
+  removeControlListeners = null;
   removeRouteListener = null;
 
+  routerInitialized = false;
+
   router.destroy();
+
+  appShellController.destroy();
+
+  sessionService.destroy();
   authService.destroy();
   themeManager.destroy();
 
-  layout = null;
+  previousSessionState = null;
+  previousUid = null;
+
+  authLayout = null;
+  appLayout = null;
+  appElements = null;
+  activeLayout = null;
+
+  outlet = null;
+
+  authOutletAnchor = null;
+  appOutletAnchor = null;
+
+  restrictedPanel = null;
+  restrictedLogoutPanel = null;
+  retryButton = null;
 }
 
 // --------------------------------------------------
-// Development cleanup
+// Vite Hot Module Replacement
 // --------------------------------------------------
 
 if (import.meta.hot) {

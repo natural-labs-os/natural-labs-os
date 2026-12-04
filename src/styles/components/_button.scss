@@ -13,12 +13,17 @@
 
   position: relative;
 
+  box-sizing: border-box;
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
 
+  min-width: 0;
   min-height: 44px;
+  max-width: 100%;
+
   padding: var(--space-3) var(--space-5);
 
   border: 1px solid var(--btn-border);
@@ -35,7 +40,9 @@
   text-decoration: none;
   text-align: center;
   vertical-align: middle;
-  white-space: nowrap;
+
+  white-space: normal;
+  overflow-wrap: anywhere;
 
   cursor: pointer;
   user-select: none;
@@ -155,22 +162,40 @@
   &--block {
     display: flex;
     width: 100%;
+    min-width: 0;
   }
 
-  &--icon {
+  // ------------------------------------------------
+  // Icon-only buttons
+  //
+  // Fixed dimensions apply exclusively when the
+  // button does not have the block modifier.
+  // ------------------------------------------------
+
+  &--icon:not(.btn--block) {
     width: 44px;
     min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+
     padding: 0;
+
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
-  &--icon.btn--sm {
+  &--icon.btn--sm:not(.btn--block) {
     width: 36px;
     min-width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
 
-  &--icon.btn--lg {
+  &--icon.btn--lg:not(.btn--block) {
     width: 52px;
     min-width: 52px;
+    height: 52px;
+    min-height: 52px;
   }
 
   // ------------------------------------------------

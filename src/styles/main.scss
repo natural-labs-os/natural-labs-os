@@ -1,30 +1,51 @@
-
 // ==================================================
 // NATURAL LABS OS
-// Main Stylesheet
+// Enterprise Operations System
+//
+// Global Styles Entry Point
 // ==================================================
 
+// --------------------------------------------------
 // 01. Design Tokens
-@use "abstracts/tokens";
+// --------------------------------------------------
 
+@use 'abstracts/tokens';
+
+// --------------------------------------------------
 // 02. Themes
-@use "themes/light";
-@use "themes/dark";
+// --------------------------------------------------
 
+@use 'themes/light';
+@use 'themes/dark';
+
+// --------------------------------------------------
 // 03. Base
-@use "base/reset";
-@use "base/global";
+// --------------------------------------------------
 
-// 04. Motion System
-@use "motion/keyframes";
-@use "motion/animations";
+@use 'base/reset';
+@use 'base/global';
 
+// --------------------------------------------------
+// 04. Motion
+// --------------------------------------------------
+
+@use 'motion/keyframes';
+@use 'motion/animations';
+
+// --------------------------------------------------
 // 05. UI Components
-@use "components/button";
-@use "components/form";
-@use "components/card";
-@use "components/badge";
-@use "components/modal";
+// --------------------------------------------------
 
+@use 'components/button';
+@use 'components/form';
+@use 'components/badge';
+@use 'components/card';
+@use 'components/modal';
+@use 'components/sidebar';
+
+// --------------------------------------------------
 // 06. Layouts
-@use "layouts/auth-layout";
+// --------------------------------------------------
+
+@use 'layouts/auth-layout';
+@use 'layouts/app-layout';
