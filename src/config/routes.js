@@ -37,6 +37,11 @@ import {
 } from '../modules/collaborators/new-collaborator-page.js';
 
 import {
+  renderCollaboratorsPage,
+  mountCollaboratorsPage,
+} from '../modules/collaborators/collaborators-page.js';
+
+import {
   sessionService,
 } from '../services/session-service.js';
 
@@ -252,6 +257,18 @@ export const routes = [
     render: renderNewCollaboratorPage,
 
     mount: mountNewCollaboratorPage,
+  },
+
+  {
+    name: 'collaborators',
+    path: '/collaborators',
+    title: 'Colaboradores',
+    meta: {
+      requiresAuth: true,
+      permission: PERMISSIONS.COLLABORATORS_READ,
+    },
+    render: renderCollaboratorsPage,
+    mount: mountCollaboratorsPage,
   },
 
   {

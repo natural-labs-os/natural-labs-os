@@ -176,7 +176,7 @@ export const NAVIGATION_ITEMS = Object.freeze([
     icon: 'users',
     type: NAVIGATION_TYPES.LINK,
     path: '/collaborators',
-    enabled: false,
+    enabled: true,
     permission: PERMISSIONS.COLLABORATORS_READ,
     roles: [
       ROLES.OWNER,
