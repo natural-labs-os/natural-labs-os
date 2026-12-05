@@ -12,7 +12,7 @@ export const authConfig = Object.freeze({
   internalEmailDomain: 'naturallabs.example',
 
   password: Object.freeze({
-    minLength: 6,
+    minLength: 12,
     maxLength: 4096,
     temporaryLength: 16,
   }),

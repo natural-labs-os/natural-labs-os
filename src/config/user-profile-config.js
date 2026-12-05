@@ -11,6 +11,11 @@ import {
   isValidRole,
 } from './roles-config.js';
 
+import {
+  isValidPermission,
+  isPermissionAllowedForRole,
+} from './permissions-config.js';
+
 // --------------------------------------------------
 // Firestore configuration
 // --------------------------------------------------
@@ -131,6 +136,82 @@ function validateOrganization(data) {
 }
 
 // --------------------------------------------------
+// Individual permissions validation
+// --------------------------------------------------
+
+export function validateUserPermissions(
+  role,
+  permissions
+) {
+  if (!isValidRole(role)) {
+    return false;
+  }
+
+  // Existing profiles without individual
+  // permissions remain compatible.
+
+  if (permissions === undefined) {
+    return true;
+  }
+
+  // Explicit permissions must be an array.
+
+  if (!Array.isArray(permissions)) {
+    return false;
+  }
+
+  // Duplicate permissions are not allowed.
+
+  if (
+    new Set(permissions).size !==
+    permissions.length
+  ) {
+    return false;
+  }
+
+  // Every permission must exist and be
+  // structurally compatible with the role.
+
+  for (const permission of permissions) {
+    if (
+      !isValidPermission(permission) ||
+      !isPermissionAllowedForRole(
+        role,
+        permission
+      )
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// --------------------------------------------------
+// Individual permissions normalization
+// --------------------------------------------------
+
+function normalizeUserPermissions(
+  role,
+  permissions
+) {
+  if (
+    !validateUserPermissions(
+      role,
+      permissions
+    )
+  ) {
+    throw new Error(
+      'profile/invalid-permissions'
+    );
+  }
+
+  return Object.freeze([
+    ...(permissions ?? []),
+  ]);
+}
+
+// --------------------------------------------------
 // Security validation
 // --------------------------------------------------
 
@@ -172,6 +253,10 @@ export function validateUserProfile(data) {
     return false;
   }
 
+  // ------------------------------------------------
+  // Employee identity
+  // ------------------------------------------------
+
   if (data.role !== ROLES.EXTERNAL_PROVIDER) {
     if (
       typeof data.employeeNumber !== 'string' ||
@@ -179,15 +264,37 @@ export function validateUserProfile(data) {
     ) {
       return false;
     }
+
   } else {
     if (data.employeeNumber !== null) {
       return false;
     }
   }
 
+  // ------------------------------------------------
+  // Organizational scope
+  // ------------------------------------------------
+
   if (!validateOrganization(data)) {
     return false;
   }
+
+  // ------------------------------------------------
+  // Individual permissions
+  // ------------------------------------------------
+
+  if (
+    !validateUserPermissions(
+      data.role,
+      data.permissions
+    )
+  ) {
+    return false;
+  }
+
+  // ------------------------------------------------
+  // Account security
+  // ------------------------------------------------
 
   if (!validateSecurity(data.security)) {
     return false;
@@ -231,6 +338,11 @@ export function normalizeUserProfile(uid, data) {
     areaIds: Object.freeze([
       ...data.areaIds,
     ]),
+
+    permissions: normalizeUserPermissions(
+      data.role,
+      data.permissions
+    ),
 
     security: Object.freeze({
       mustChangePassword:
@@ -277,6 +389,7 @@ export function getProfileErrorMessage(error) {
     case 'profile/invalid-data':
     case 'profile/invalid-uid':
     case 'profile/identity-mismatch':
+    case 'profile/invalid-permissions':
       return 'La información de tu cuenta no es válida. Comunícate con tu administrador.';
 
     case 'profile/session-changed':

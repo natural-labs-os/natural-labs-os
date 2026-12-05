@@ -11,6 +11,10 @@ import {
   SESSION_STATES,
 } from '../services/session-service.js';
 
+import {
+  authorizationService,
+} from '../services/authorization-service.js';
+
 // --------------------------------------------------
 // Authentication Guard
 // --------------------------------------------------
@@ -37,12 +41,10 @@ export async function authGuard(context) {
   let session;
 
   try {
-
     session =
       await sessionService.waitUntilSettled();
 
   } catch (error) {
-
     console.error(
       '[Natural Labs OS] Session validation failed:',
       error
@@ -80,6 +82,7 @@ export async function authGuard(context) {
 
   if (
     !session.authenticated ||
+
     session.state ===
       SESSION_STATES.UNAUTHENTICATED
   ) {
@@ -106,6 +109,7 @@ export async function authGuard(context) {
 
   if (
     session.state === SESSION_STATES.ERROR ||
+
     !session.profile
   ) {
     return false;
@@ -121,10 +125,6 @@ export async function authGuard(context) {
 
     session.requiresPasswordChange
   ) {
-
-    // Restricted until the mandatory password
-    // change workflow is implemented.
-
     return false;
   }
 
@@ -134,8 +134,25 @@ export async function authGuard(context) {
 
   if (
     session.state === SESSION_STATES.READY &&
+
     session.authorized
   ) {
+
+    // ----------------------------------------------
+    // Route-specific permission
+    // ----------------------------------------------
+
+    if (meta.permission !== undefined) {
+
+      if (
+        !authorizationService.hasPermission(
+          meta.permission
+        )
+      ) {
+        return '/home';
+      }
+    }
+
     return true;
   }
 

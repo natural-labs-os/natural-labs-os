@@ -1,0 +1,917 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------
+    // Document references
+    // ------------------------------------------------
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function warehousePath(id) {
+      return /databases/$(database)/documents/warehouses/$(id);
+    }
+
+    function areaPath(id) {
+      return /databases/$(database)/documents/areas/$(id);
+    }
+
+    function invitationPath(id) {
+      return /databases/$(database)/documents/invitations/$(id);
+    }
+
+    function identityPath(id) {
+      return /databases/$(database)/documents/collaborator-identities/$(id);
+    }
+
+    // ------------------------------------------------
+    // Authentication
+    // ------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isAuthenticated()
+        && request.auth.uid == uid;
+    }
+
+    function validId(value) {
+      return value is string
+        && value.size() > 0
+        && value.size() <= 128
+        && value.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function validToken(value) {
+      return value is string
+        && value.matches('^[a-f0-9]{64}$');
+    }
+
+    // ------------------------------------------------
+    // Enterprise session
+    // ------------------------------------------------
+
+    function hasCurrentProfile() {
+      return isAuthenticated()
+        && exists(userPath(request.auth.uid));
+    }
+
+    function currentProfile() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    function hasActiveSession() {
+      return hasCurrentProfile()
+        && currentProfile().status == 'active'
+        && currentProfile().security.mustChangePassword == false
+        && request.auth.token.email == currentProfile().email;
+    }
+
+    // ------------------------------------------------
+    // Administrative roles
+    // ------------------------------------------------
+
+    function isOwner() {
+      return hasActiveSession()
+        && currentProfile().role == 'owner';
+    }
+
+    function isWarehouseManager() {
+      return hasActiveSession()
+        && currentProfile().role == 'warehouse-manager'
+        && validId(currentProfile().warehouseId);
+    }
+
+    function hasValidWarehouseAssignment() {
+      return isWarehouseManager()
+        && get(
+          warehousePath(currentProfile().warehouseId)
+        ).data.status == 'active'
+        && get(
+          warehousePath(currentProfile().warehouseId)
+        ).data.managerUid == request.auth.uid;
+    }
+
+    // ------------------------------------------------
+    // Permission catalog
+    // ------------------------------------------------
+
+    function permissionCatalog() {
+      return [
+        'collaborators.create',
+        'collaborators.read',
+        'collaborators.update',
+        'collaborators.activate',
+        'collaborators.deactivate',
+        'collaborators.assign-permissions',
+        'security.reset-password'
+      ];
+    }
+
+    function hasPermission(permission) {
+      return permission in permissionCatalog()
+        && (
+          isOwner()
+          || (
+            hasValidWarehouseAssignment()
+            && currentProfile().get(
+              'permissions', []
+            ) is list
+            && permission in currentProfile().get(
+              'permissions', []
+            )
+          )
+        );
+    }
+
+    // ------------------------------------------------
+    // Administrative scope
+    // ------------------------------------------------
+
+    function canManageCollaborator(data) {
+      return (
+        isOwner()
+        && data.role in [
+          'warehouse-manager',
+          'area-manager',
+          'operator',
+          'external-provider'
+        ]
+      ) || (
+        hasValidWarehouseAssignment()
+        && data.role in [
+          'area-manager',
+          'operator'
+        ]
+        && data.warehouseId ==
+          currentProfile().warehouseId
+      );
+    }
+
+    function canReadCollaborator(data) {
+      return hasPermission('collaborators.read')
+        && canManageCollaborator(data);
+    }
+
+    function canReadOrganization() {
+      return hasPermission('collaborators.create')
+        || hasPermission('collaborators.read');
+    }
+
+    // ------------------------------------------------
+    // Organization validation
+    // ------------------------------------------------
+
+    function activeWarehouse(id) {
+      return validId(id)
+        && get(
+          warehousePath(id)
+        ).data.status == 'active';
+    }
+
+    function vacantWarehouse(id) {
+      let warehouse = get(warehousePath(id)).data;
+      return validId(id)
+        && warehouse.status == 'active'
+        && warehouse.managerUid == null;
+    }
+
+    function validArea(id, warehouseId) {
+      let area = get(areaPath(id)).data;
+      return validId(id)
+        && area.status == 'active'
+        && area.warehouseId == warehouseId;
+    }
+
+    function validAreas(areas, warehouseId) {
+      return areas is list
+        && areas.size() >= 1
+        && areas.size() <= 3
+        && areas.toSet().size() == areas.size()
+
+        && validArea(
+          areas[0],
+          warehouseId
+        )
+
+        && (
+          areas.size() < 2
+          || validArea(
+            areas[1],
+            warehouseId
+          )
+        )
+
+        && (
+          areas.size() < 3
+          || validArea(
+            areas[2],
+            warehouseId
+          )
+        );
+    }
+
+    function validOrganization(data) {
+      return data.areaIds is list
+        && (
+          (
+            data.role == 'external-provider'
+            && data.warehouseId == null
+            && data.areaIds.size() == 0
+          )
+          || (
+            data.role == 'warehouse-manager'
+            && vacantWarehouse(data.warehouseId)
+            && data.areaIds.size() == 0
+          )
+          || (
+            data.role in [
+              'area-manager',
+              'operator'
+            ]
+            && activeWarehouse(data.warehouseId)
+            && validAreas(
+              data.areaIds,
+              data.warehouseId
+            )
+          )
+        );
+    }
+
+    // ------------------------------------------------
+    // Permission assignment
+    // ------------------------------------------------
+
+    function validAssignedPermissions(data) {
+      return data.permissions is list
+
+        && data.permissions.hasOnly(
+          permissionCatalog()
+        )
+
+        && data.permissions.toSet().size() ==
+          data.permissions.size()
+
+        && (
+          data.permissions.size() == 0
+          || (
+            data.role == 'warehouse-manager'
+            && isOwner()
+          )
+        );
+    }
+
+    // ------------------------------------------------
+    // Collaborator identity
+    // ------------------------------------------------
+
+    function validIdentity(data) {
+      return data.email is string
+        && data.email.size() <= 254
+
+        && data.email == data.email.lower()
+
+        && (
+          (
+            data.role == 'external-provider'
+
+            && data.employeeNumber == null
+
+            && data.email.matches(
+              '^[^@/\\s]+@[^@/\\s]+[.][^@/\\s]+$'
+            )
+
+            && !data.email.matches(
+              '.*@naturallabs[.]example$'
+            )
+          )
+          || (
+            data.role != 'external-provider'
+
+            && data.employeeNumber is string
+
+            && data.employeeNumber.matches(
+              '^[0-9]{1,20}$'
+            )
+
+            && data.email ==
+              data.employeeNumber +
+              '@naturallabs.example'
+          )
+        );
+    }
+
+    // ------------------------------------------------
+    // Invitation schema
+    // ------------------------------------------------
+
+    function invitationFields() {
+      return [
+        'displayName',
+        'employeeNumber',
+        'email',
+        'role',
+        'warehouseId',
+        'areaIds',
+        'permissions',
+        'status',
+        'createdAt',
+        'createdBy',
+        'expiresAt',
+        'acceptedAt',
+        'acceptedBy',
+        'revokedAt',
+        'revokedBy'
+      ];
+    }
+
+    function validNewInvitation(data) {
+      return data.keys().hasAll(
+          invitationFields()
+        )
+
+        && data.keys().hasOnly(
+          invitationFields()
+        )
+
+        && data.displayName is string
+
+        && data.displayName.size() >= 2
+
+        && data.displayName.size() <= 150
+
+        && validIdentity(data)
+
+        && validOrganization(data)
+
+        && validAssignedPermissions(data)
+
+        && data.status == 'pending'
+
+        && data.createdBy == request.auth.uid
+
+        && data.createdAt == request.time
+
+        && data.expiresAt is timestamp
+
+        && data.expiresAt > request.time
+
+        && data.expiresAt <=
+          request.time + duration.value(72, 'h')
+
+        && data.acceptedAt == null
+
+        && data.acceptedBy == null
+
+        && data.revokedAt == null
+
+        && data.revokedBy == null;
+    }
+
+    // ------------------------------------------------
+    // Invitation availability
+    // ------------------------------------------------
+
+    function invitationAvailable(data) {
+      return data.status == 'pending'
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time;
+    }
+
+    // ------------------------------------------------
+    // Current invitation issuer authorization
+    // ------------------------------------------------
+
+    function issuerWarehouseMatches(id, uid) {
+      let warehouse = get(warehousePath(id)).data;
+      return warehouse.status == 'active'
+        && warehouse.managerUid == uid;
+    }
+
+    function validIssuer(data) {
+      let issuer = get(
+        userPath(data.createdBy)
+      ).data;
+
+      return issuer.status == 'active'
+
+        && issuer.security.mustChangePassword == false
+
+        && (
+          (
+            issuer.role == 'owner'
+
+            && data.role in [
+              'warehouse-manager',
+              'area-manager',
+              'operator',
+              'external-provider'
+            ]
+          )
+
+          || (
+            issuer.role == 'warehouse-manager'
+
+            && data.role in [
+              'area-manager',
+              'operator'
+            ]
+
+            && issuer.warehouseId ==
+              data.warehouseId
+
+            && issuer.permissions is list
+
+            && 'collaborators.create' in
+              issuer.permissions
+
+            && data.permissions.size() == 0
+
+            && issuerWarehouseMatches(
+              issuer.warehouseId, data.createdBy
+            )
+          )
+        );
+    }
+
+    // ------------------------------------------------
+    // Identity reservation
+    // ------------------------------------------------
+
+    function pendingReservationMatches(id, data) {
+      let reservation = getAfter(
+        identityPath(data.email)
+      ).data;
+
+      return reservation.email == data.email
+
+        && reservation.invitationId == id
+
+        && reservation.status == 'pending'
+
+        && reservation.uid == null;
+    }
+
+    function currentReservationMatches(id, data) {
+      let reservation = get(
+        identityPath(data.email)
+      ).data;
+
+      return reservation.email == data.email
+
+        && reservation.invitationId == id
+
+        && reservation.status == 'pending'
+
+        && reservation.uid == null;
+    }
+
+    // ------------------------------------------------
+    // Public invitation access
+    // ------------------------------------------------
+
+    function canReadPublicInvitation(id, data) {
+      return validToken(id)
+
+        && invitationAvailable(data)
+
+        && validIssuer(data)
+
+        && currentReservationMatches(
+          id,
+          data
+        )
+
+        && validOrganization(data);
+    }
+
+    // ------------------------------------------------
+    // Invitation administration
+    // ------------------------------------------------
+
+    function canReadInvitation(data) {
+      return (
+        hasPermission('collaborators.read')
+        || hasPermission('collaborators.create')
+      )
+      && canManageCollaborator(data);
+    }
+
+    function canRevokeInvitation() {
+      let before = resource.data;
+
+      let after = request.resource.data;
+
+      return hasPermission('collaborators.create')
+
+        && canManageCollaborator(before)
+
+        && before.status == 'pending'
+
+        && after.diff(
+          before
+        ).affectedKeys().hasOnly([
+          'status',
+          'revokedAt',
+          'revokedBy'
+        ])
+
+        && after.status == 'revoked'
+
+        && after.revokedAt == request.time
+
+        && after.revokedBy == request.auth.uid;
+    }
+
+
+    // ------------------------------------------------
+    // Atomic collaborator registration
+    // ------------------------------------------------
+
+    function registrationActor(email) {
+      return isAuthenticated()
+        && request.auth.token.email == email
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function initialSecurity(data) {
+      return data is map
+        && data.keys().hasAll([
+          'mustChangePassword', 'passwordChangedAt',
+          'passwordResetAt', 'passwordResetBy'
+        ])
+        && data.keys().hasOnly([
+          'mustChangePassword', 'passwordChangedAt',
+          'passwordResetAt', 'passwordResetBy'
+        ])
+        && data.mustChangePassword == false
+        && data.passwordChangedAt == request.time
+        && data.passwordResetAt == null
+        && data.passwordResetBy == null;
+    }
+
+    function registrationFields() {
+      return [
+        'displayName', 'employeeNumber', 'email', 'role',
+        'warehouseId', 'areaIds', 'permissions', 'status',
+        'security', 'createdAt', 'createdBy', 'invitationId'
+      ];
+    }
+
+    function acceptedAfter(id, uid) {
+      let invite = getAfter(invitationPath(id)).data;
+      return invite.status == 'accepted'
+        && invite.acceptedBy == uid
+        && invite.acceptedAt == request.time;
+    }
+
+    function registeredAfter(id, email, uid) {
+      let identity = getAfter(identityPath(email)).data;
+      return identity.email == email
+        && identity.invitationId == id
+        && identity.status == 'registered'
+        && identity.uid == uid;
+    }
+
+    function newProfileAfter(id, uid, email) {
+      let profile = getAfter(userPath(uid)).data;
+      return !exists(userPath(uid))
+        && profile.invitationId == id
+        && profile.email == email
+        && profile.status == 'active';
+    }
+
+    function validRegistrationProfile(uid, profile) {
+      let id = profile.invitationId;
+      let invite = get(invitationPath(id)).data;
+
+      return validToken(id)
+        && registrationActor(invite.email)
+        && canReadPublicInvitation(id, invite)
+        && validIdentity(invite)
+        && invite.permissions is list
+        && invite.permissions.hasOnly(permissionCatalog())
+        && invite.permissions.toSet().size() == invite.permissions.size()
+        && (invite.role == 'warehouse-manager' || invite.permissions.size() == 0)
+        && profile.displayName == invite.displayName
+        && profile.employeeNumber == invite.employeeNumber
+        && profile.email == invite.email
+        && profile.role == invite.role
+        && profile.warehouseId == invite.warehouseId
+        && profile.areaIds == invite.areaIds
+        && profile.permissions == invite.permissions
+        && profile.createdBy == invite.createdBy
+        && profile.createdAt == request.time
+        && profile.status == 'active'
+        && initialSecurity(profile.security)
+        && acceptedAfter(id, uid)
+        && registeredAfter(id, invite.email, uid)
+        && (
+          invite.role != 'warehouse-manager'
+          || getAfter(warehousePath(invite.warehouseId)).data.managerUid == uid
+        );
+    }
+
+    function canAcceptInvitation(id) {
+      let before = resource.data;
+      let after = request.resource.data;
+
+      return validToken(id)
+        && registrationActor(before.email)
+        && invitationAvailable(before)
+        && after.diff(before).affectedKeys().hasOnly([
+          'status', 'acceptedAt', 'acceptedBy'
+        ])
+        && after.status == 'accepted'
+        && after.acceptedAt == request.time
+        && after.acceptedBy == request.auth.uid
+        && newProfileAfter(id, request.auth.uid, before.email);
+    }
+
+    function canRegisterIdentity(email) {
+      let before = resource.data;
+      let after = request.resource.data;
+
+      return registrationActor(email)
+        && before.email == email
+        && before.status == 'pending'
+        && before.uid == null
+        && validToken(before.invitationId)
+        && after.diff(before).affectedKeys().hasOnly(['status', 'uid'])
+        && after.status == 'registered'
+        && after.uid == request.auth.uid
+        && newProfileAfter(before.invitationId, request.auth.uid, email)
+        && acceptedAfter(before.invitationId, request.auth.uid);
+    }
+
+    function canClaimWarehouse(id) {
+      let uid = request.auth.uid;
+      let profile = getAfter(userPath(uid)).data;
+
+      return !exists(userPath(uid))
+        && registrationActor(profile.email)
+        && resource.data.status == 'active'
+        && resource.data.managerUid == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'managerUid', 'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.managerUid == uid
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == uid
+        && profile.role == 'warehouse-manager'
+        && profile.warehouseId == id
+        && profile.status == 'active'
+        && validToken(profile.invitationId);
+    }
+
+    // ------------------------------------------------
+    // User profiles
+    // ------------------------------------------------
+
+    match /users/{uid} {
+
+      allow get: if isSelf(uid)
+        || canReadCollaborator(resource.data);
+
+      allow list: if canReadCollaborator(
+        resource.data
+      );
+
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasAll(registrationFields())
+        && request.resource.data.keys().hasOnly(registrationFields())
+        && validRegistrationProfile(uid, request.resource.data);
+
+      allow update, delete: if false;
+
+    }
+
+    // ------------------------------------------------
+    // Warehouses
+    // ------------------------------------------------
+
+    match /warehouses/{warehouseId} {
+
+      allow get: if canReadOrganization()
+
+        && (
+          isOwner()
+          || (
+            hasValidWarehouseAssignment()
+            && currentProfile().warehouseId ==
+              warehouseId
+          )
+        );
+
+      allow list: if isOwner();
+
+      allow update: if isAuthenticated()
+        && canClaimWarehouse(warehouseId);
+
+      allow create, delete: if false;
+
+    }
+
+    // ------------------------------------------------
+    // Areas
+    // ------------------------------------------------
+
+    match /areas/{areaId} {
+
+      allow get, list: if canReadOrganization()
+
+        && (
+          isOwner()
+          || (
+            hasValidWarehouseAssignment()
+            && resource.data.warehouseId ==
+              currentProfile().warehouseId
+          )
+        );
+
+      allow create, update, delete: if false;
+
+    }
+
+    // ------------------------------------------------
+    // Invitations
+    // ------------------------------------------------
+
+    match /invitations/{invitationId} {
+
+      // Authorized administrators may consult
+      // invitations within their scope.
+      //
+      // Visitors may only read an available
+      // invitation through its confidential token.
+
+      allow get: if validToken(invitationId)
+
+        && (
+          canReadInvitation(resource.data)
+
+          || canReadPublicInvitation(
+            invitationId,
+            resource.data
+          )
+        );
+
+      // Public collection queries remain denied.
+
+      allow list: if canReadInvitation(
+        resource.data
+      );
+
+      allow create: if validToken(invitationId)
+
+        && hasPermission(
+          'collaborators.create'
+        )
+
+        && canManageCollaborator(
+          request.resource.data
+        )
+
+        && validNewInvitation(
+          request.resource.data
+        )
+
+        && pendingReservationMatches(
+          invitationId,
+          request.resource.data
+        );
+
+      allow update: if canAcceptInvitation(invitationId)
+        || canRevokeInvitation();
+
+      allow delete: if false;
+
+    }
+
+    // ------------------------------------------------
+    // Unique identity reservations
+    // ------------------------------------------------
+
+    match /collaborator-identities/{identityId} {
+
+      function validPendingReservation() {
+        let data = request.resource.data;
+
+        let invite = getAfter(
+          invitationPath(data.invitationId)
+        ).data;
+
+        return data.keys().hasAll([
+            'email',
+            'invitationId',
+            'status',
+            'uid'
+          ])
+
+          && data.keys().hasOnly([
+            'email',
+            'invitationId',
+            'status',
+            'uid'
+          ])
+
+          && data.email == identityId
+
+          && validToken(data.invitationId)
+
+          && data.status == 'pending'
+
+          && data.uid == null
+
+          && !exists(
+            invitationPath(data.invitationId)
+          )
+
+          && invite.email == identityId
+
+          && invite.createdBy == request.auth.uid
+
+          && invite.createdAt == request.time
+
+          && invitationAvailable(invite)
+
+          && canManageCollaborator(invite);
+      }
+
+      function canReplaceReservation() {
+        let oldInvite = get(
+          invitationPath(
+            resource.data.invitationId
+          )
+        ).data;
+
+        return canManageCollaborator(oldInvite)
+
+          && (
+            oldInvite.status == 'revoked'
+
+            || (
+              oldInvite.status == 'pending'
+              && oldInvite.expiresAt <= request.time
+            )
+          )
+
+          && validPendingReservation();
+      }
+
+      allow get: if isOwner()
+
+        || (
+          resource.data.status == 'pending'
+
+          && hasPermission(
+            'collaborators.create'
+          )
+
+          && canManageCollaborator(
+            get(
+              invitationPath(
+                resource.data.invitationId
+              )
+            ).data
+          )
+        );
+
+      allow list: if false;
+
+      allow create: if hasPermission(
+          'collaborators.create'
+        )
+        && validPendingReservation();
+
+      allow update: if canRegisterIdentity(identityId)
+        || (
+          hasPermission('collaborators.create')
+          && resource.data.status == 'pending'
+          && canReplaceReservation()
+        );
+
+      allow delete: if false;
+
+    }
+
+    // ------------------------------------------------
+    // Default deny
+    // ------------------------------------------------
+
+    match /{document=**} {
+
+      allow read, write: if false;
+
+    }
+
+  }
+
+}

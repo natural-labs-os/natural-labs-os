@@ -1,3 +1,4 @@
+
 /**
  * Natural Labs OS
  * Enterprise Operations System
@@ -10,6 +11,14 @@ import {
   ROLE_IDS,
   isValidRole,
 } from './roles-config.js';
+
+import {
+  PERMISSIONS,
+} from './permissions-config.js';
+
+import {
+  authorizationService,
+} from '../services/authorization-service.js';
 
 // --------------------------------------------------
 // Navigation types
@@ -28,6 +37,7 @@ export const NAVIGATION_IDS = Object.freeze({
   HOME: 'home',
   WAREHOUSES: 'warehouses',
   AREAS: 'areas',
+  NEW_COLLABORATOR: 'new-collaborator',
   COLLABORATORS: 'collaborators',
   RESET_PASSWORD: 'reset-password',
   FOOD: 'food',
@@ -48,26 +58,32 @@ export const NAVIGATION_GROUPS = Object.freeze({
 // --------------------------------------------------
 
 const GROUP_DEFINITIONS = Object.freeze([
+
   Object.freeze({
     id: NAVIGATION_GROUPS.GENERAL,
     label: 'General',
   }),
+
   Object.freeze({
     id: NAVIGATION_GROUPS.ORGANIZATION,
     label: 'Organización',
   }),
+
   Object.freeze({
     id: NAVIGATION_GROUPS.OPERATIONS,
     label: 'Operaciones',
   }),
+
   Object.freeze({
     id: NAVIGATION_GROUPS.ADMINISTRATION,
     label: 'Administración',
   }),
+
   Object.freeze({
     id: NAVIGATION_GROUPS.ACCOUNT,
     label: 'Cuenta',
   }),
+
 ]);
 
 // --------------------------------------------------
@@ -77,7 +93,10 @@ const GROUP_DEFINITIONS = Object.freeze([
 function defineNavigationItem(item) {
   return Object.freeze({
     ...item,
-    roles: Object.freeze([...item.roles]),
+
+    roles: Object.freeze([
+      ...item.roles,
+    ]),
   });
 }
 
@@ -121,20 +140,6 @@ export const NAVIGATION_ITEMS = Object.freeze([
   }),
 
   defineNavigationItem({
-    id: NAVIGATION_IDS.COLLABORATORS,
-    group: NAVIGATION_GROUPS.ORGANIZATION,
-    label: 'Colaboradores',
-    icon: 'users',
-    type: NAVIGATION_TYPES.LINK,
-    path: '/collaborators',
-    enabled: false,
-    roles: [
-      ROLES.OWNER,
-      ROLES.WAREHOUSE_MANAGER,
-    ],
-  }),
-
-  defineNavigationItem({
     id: NAVIGATION_IDS.FOOD,
     group: NAVIGATION_GROUPS.OPERATIONS,
     label: 'Alimentación',
@@ -145,6 +150,40 @@ export const NAVIGATION_ITEMS = Object.freeze([
     roles: ROLE_IDS,
   }),
 
+  // ------------------------------------------------
+  // Administration
+  // ------------------------------------------------
+
+  defineNavigationItem({
+    id: NAVIGATION_IDS.NEW_COLLABORATOR,
+    group: NAVIGATION_GROUPS.ADMINISTRATION,
+    label: 'Nuevo colaborador',
+    icon: 'users',
+    type: NAVIGATION_TYPES.LINK,
+    path: '/collaborators/new',
+    enabled: true,
+    permission: PERMISSIONS.COLLABORATORS_CREATE,
+    roles: [
+      ROLES.OWNER,
+      ROLES.WAREHOUSE_MANAGER,
+    ],
+  }),
+
+  defineNavigationItem({
+    id: NAVIGATION_IDS.COLLABORATORS,
+    group: NAVIGATION_GROUPS.ADMINISTRATION,
+    label: 'Colaboradores',
+    icon: 'users',
+    type: NAVIGATION_TYPES.LINK,
+    path: '/collaborators',
+    enabled: false,
+    permission: PERMISSIONS.COLLABORATORS_READ,
+    roles: [
+      ROLES.OWNER,
+      ROLES.WAREHOUSE_MANAGER,
+    ],
+  }),
+
   defineNavigationItem({
     id: NAVIGATION_IDS.RESET_PASSWORD,
     group: NAVIGATION_GROUPS.ADMINISTRATION,
@@ -153,6 +192,7 @@ export const NAVIGATION_ITEMS = Object.freeze([
     type: NAVIGATION_TYPES.LINK,
     path: '/security/reset-password',
     enabled: false,
+    permission: PERMISSIONS.SECURITY_RESET_PASSWORD,
     roles: [
       ROLES.OWNER,
       ROLES.WAREHOUSE_MANAGER,
@@ -197,18 +237,49 @@ export function getNavigationItem(id) {
   ) ?? null;
 }
 
-export function isNavigationItemVisible(item, role) {
+// --------------------------------------------------
+// Navigation authorization
+// --------------------------------------------------
+
+export function isNavigationItemVisible(
+  item,
+  role
+) {
   if (
     !isValidRole(role) ||
+
     !item ||
+
     item.enabled !== true ||
+
     !Array.isArray(item.roles)
   ) {
     return false;
   }
 
-  return item.roles.includes(role);
+  if (!item.roles.includes(role)) {
+    return false;
+  }
+
+  if (item.permission !== undefined) {
+    const profile =
+      authorizationService.getCurrentProfile();
+
+    return (
+      profile?.role === role &&
+
+      authorizationService.hasPermission(
+        item.permission
+      )
+    );
+  }
+
+  return true;
 }
+
+// --------------------------------------------------
+// Available navigation items
+// --------------------------------------------------
 
 export function getNavigationItems(role) {
   if (!isValidRole(role)) {
@@ -217,26 +288,42 @@ export function getNavigationItems(role) {
 
   return Object.freeze(
     NAVIGATION_ITEMS.filter(
-      (item) => isNavigationItemVisible(item, role)
+      (item) =>
+        isNavigationItemVisible(
+          item,
+          role
+        )
     )
   );
 }
 
+// --------------------------------------------------
+// Navigation groups
+// --------------------------------------------------
+
 export function getNavigationGroups(role) {
-  const items = getNavigationItems(role);
+  const items =
+    getNavigationItems(role);
 
   return Object.freeze(
     GROUP_DEFINITIONS
-      .map((group) => Object.freeze({
-        ...group,
-        items: Object.freeze(
-          items.filter(
-            (item) => item.group === group.id
-          )
-        ),
-      }))
+
+      .map((group) =>
+        Object.freeze({
+          ...group,
+
+          items: Object.freeze(
+            items.filter(
+              (item) =>
+                item.group === group.id
+            )
+          ),
+        })
+      )
+
       .filter(
-        (group) => group.items.length > 0
+        (group) =>
+          group.items.length > 0
       )
   );
 }
@@ -248,6 +335,7 @@ export function getNavigationGroups(role) {
 function normalizePath(path) {
   if (
     typeof path !== 'string' ||
+
     !path.startsWith('/')
   ) {
     return null;
@@ -264,23 +352,27 @@ export function isNavigationItemActive(
 ) {
   if (
     !item ||
+
     item.type !== NAVIGATION_TYPES.LINK
   ) {
     return false;
   }
 
-  const itemPath = normalizePath(item.path);
-  const routePath = normalizePath(currentPath);
+  const itemPath =
+    normalizePath(item.path);
+
+  const routePath =
+    normalizePath(currentPath);
 
   if (!itemPath || !routePath) {
     return false;
   }
 
-  // The existing password-change screen belongs
-  // to personal settings.
+  // Personal password management.
 
   if (
     item.id === NAVIGATION_IDS.SETTINGS &&
+
     routePath === '/change-password'
   ) {
     return true;
@@ -294,24 +386,35 @@ export function isNavigationItemActive(
     return false;
   }
 
-  return routePath.startsWith(`${itemPath}/`);
+  return routePath.startsWith(
+    `${itemPath}/`
+  );
 }
+
+// --------------------------------------------------
+// Resolve active navigation item
+// --------------------------------------------------
 
 export function getActiveNavigationItem(
   role,
   currentPath
 ) {
-  const matches = getNavigationItems(role)
-    .filter(
-      (item) => isNavigationItemActive(
-        item,
-        currentPath
+  const matches =
+    getNavigationItems(role)
+
+      .filter(
+        (item) =>
+          isNavigationItemActive(
+            item,
+            currentPath
+          )
       )
-    )
-    .sort(
-      (first, second) =>
-        second.path.length - first.path.length
-    );
+
+      .sort(
+        (first, second) =>
+          second.path.length -
+          first.path.length
+      );
 
   return matches[0] ?? null;
 }

@@ -1,3 +1,4 @@
+
 /**
  * Natural Labs OS
  * Enterprise Operations System
@@ -21,13 +22,27 @@ import {
 } from '../modules/auth/change-password-page.js';
 
 import {
+  renderRegisterPage,
+  mountRegisterPage,
+} from '../modules/auth/register-page.js';
+
+import {
   renderSettingsPage,
   mountSettingsPage,
 } from '../modules/settings/settings-page.js';
 
 import {
+  renderNewCollaboratorPage,
+  mountNewCollaboratorPage,
+} from '../modules/collaborators/new-collaborator-page.js';
+
+import {
   sessionService,
 } from '../services/session-service.js';
+
+import {
+  PERMISSIONS,
+} from './permissions-config.js';
 
 // --------------------------------------------------
 // Temporary home page
@@ -36,21 +51,28 @@ import {
 function renderHomePage() {
   const page = document.createElement('section');
 
-  page.className = 'home-page animate-fade-up';
+  page.className =
+    'home-page animate-fade-up';
 
-  const heading = document.createElement('h1');
+  const heading =
+    document.createElement('h1');
 
   heading.textContent = 'Inicio';
 
-  const message = document.createElement('p');
+  const message =
+    document.createElement('p');
 
-  const profile = sessionService.getCurrentProfile();
+  const profile =
+    sessionService.getCurrentProfile();
 
   message.textContent = profile
     ? `Bienvenido, ${profile.displayName}.`
     : 'Bienvenido a Natural Labs OS.';
 
-  page.append(heading, message);
+  page.append(
+    heading,
+    message
+  );
 
   return page;
 }
@@ -64,24 +86,38 @@ function renderDemoPage(context) {
 
   page.className = 'demo-page';
 
-  const heading = document.createElement('h1');
+  const heading =
+    document.createElement('h1');
 
-  heading.textContent = 'Página de demostración';
+  heading.textContent =
+    'Página de demostración';
 
-  const information = document.createElement('p');
+  const information =
+    document.createElement('p');
 
-  information.textContent = context?.params?.id
-    ? `Identificador: ${context.params.id}`
-    : 'Ruta privada de demostración.';
+  information.textContent =
+    context?.params?.id
+      ? `Identificador: ${context.params.id}`
+      : 'Ruta privada de demostración.';
 
-  const back = document.createElement('a');
+  const back =
+    document.createElement('a');
 
   back.href = '/home';
-  back.dataset.link = '';
-  back.className = 'btn btn--secondary';
-  back.textContent = 'Volver al inicio';
 
-  page.append(heading, information, back);
+  back.dataset.link = '';
+
+  back.className =
+    'btn btn--secondary';
+
+  back.textContent =
+    'Volver al inicio';
+
+  page.append(
+    heading,
+    information,
+    back
+  );
 
   return page;
 }
@@ -126,79 +162,159 @@ function renderNotFoundPage() {
 
 export const routes = [
 
+  // ------------------------------------------------
+  // Public authentication routes
+  // ------------------------------------------------
+
   {
     name: 'login',
+
     path: '/',
+
     title: 'Iniciar sesión',
+
     meta: {
       requiresAuth: false,
       guestOnly: true,
     },
+
     render: renderLoginPage,
+
     mount: mountLoginPage,
   },
 
   {
     name: 'recover-password',
+
     path: '/recover-password',
+
     title: 'Recuperar contraseña',
+
     meta: {
       requiresAuth: false,
       guestOnly: true,
     },
+
     render: renderRecoverPasswordPage,
+
     mount: mountRecoverPasswordPage,
   },
 
   {
+    name: 'register',
+
+    path: '/new-collaborator',
+
+    title: 'Completa tu registro',
+
+    meta: {
+      requiresAuth: false,
+      guestOnly: true,
+    },
+
+    render: renderRegisterPage,
+
+    mount: mountRegisterPage,
+  },
+
+  // ------------------------------------------------
+  // Private enterprise routes
+  // ------------------------------------------------
+
+  {
     name: 'home',
+
     path: '/home',
+
     title: 'Inicio',
+
     meta: {
       requiresAuth: true,
     },
+
     render: renderHomePage,
   },
 
   {
+    name: 'new-collaborator',
+
+    path: '/collaborators/new',
+
+    title: 'Nuevo colaborador',
+
+    meta: {
+      requiresAuth: true,
+
+      permission:
+        PERMISSIONS.COLLABORATORS_CREATE,
+    },
+
+    render: renderNewCollaboratorPage,
+
+    mount: mountNewCollaboratorPage,
+  },
+
+  {
     name: 'settings',
+
     path: '/settings',
+
     title: 'Configuración',
+
     meta: {
       requiresAuth: true,
     },
+
     render: renderSettingsPage,
+
     mount: mountSettingsPage,
   },
 
   {
     name: 'change-password',
+
     path: '/change-password',
+
     title: 'Cambiar contraseña',
+
     meta: {
       requiresAuth: true,
     },
+
     render: renderChangePasswordPage,
+
     mount: mountChangePasswordPage,
   },
 
+  // ------------------------------------------------
+  // Temporary development routes
+  // ------------------------------------------------
+
   {
     name: 'demo',
+
     path: '/demo',
+
     title: 'Demostración',
+
     meta: {
       requiresAuth: true,
     },
+
     render: renderDemoPage,
   },
 
   {
     name: 'demo-detail',
+
     path: '/demo/:id',
+
     title: 'Detalle de demostración',
+
     meta: {
       requiresAuth: true,
     },
+
     render: renderDemoPage,
   },
 
@@ -209,11 +325,16 @@ export const routes = [
 // --------------------------------------------------
 
 export const fallbackRoute = {
+
   name: 'not-found',
+
   path: '*',
+
   title: 'Página no encontrada',
+
   meta: {
     requiresAuth: true,
   },
+
   render: renderNotFoundPage,
 };

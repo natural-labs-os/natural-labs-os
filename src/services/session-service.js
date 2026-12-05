@@ -3,7 +3,7 @@
  * Natural Labs OS
  * Enterprise Operations System
  *
- * Service — Session
+ * Service — Enterprise Session
  */
 
 import {
@@ -13,10 +13,6 @@ import {
 import {
   userProfileService,
 } from './user-profile-service.js';
-
-import {
-  getProfileErrorMessage,
-} from '../config/user-profile-config.js';
 
 // --------------------------------------------------
 // Session states
@@ -42,31 +38,39 @@ export const SESSION_STATES = Object.freeze({
 
 class SessionService {
 
+  // ------------------------------------------------
+  // Internal state
+  // ------------------------------------------------
+
+  #initialized = false;
+
+  #initializationPromise = null;
+
   #state = SESSION_STATES.INITIALIZING;
 
   #profile = null;
 
   #error = null;
 
-  #uid = null;
-
-  #initialized = false;
-
-  #initializationPromise = null;
-
-  #pendingRequest = null;
+  #currentUid = null;
 
   #requestVersion = 0;
 
+  #pendingPromise = null;
+
   #unsubscribeAuth = null;
 
-  #subscribers = new Set();
+  #listeners = new Set();
 
   // ------------------------------------------------
   // Initialization
   // ------------------------------------------------
 
   async init() {
+    if (this.#initialized) {
+      return this.getSnapshot();
+    }
+
     if (this.#initializationPromise) {
       return this.#initializationPromise;
     }
@@ -75,7 +79,7 @@ class SessionService {
       this.#initialize();
 
     try {
-      await this.#initializationPromise;
+      return await this.#initializationPromise;
 
     } finally {
       this.#initializationPromise = null;
@@ -83,32 +87,67 @@ class SessionService {
   }
 
   async #initialize() {
-    if (this.#initialized) {
-      return;
-    }
+    this.#state =
+      SESSION_STATES.INITIALIZING;
 
-    await authService.init();
+    this.#error = null;
 
-    userProfileService.init();
+    try {
+      await authService.init();
 
-    this.#initialized = true;
+      await userProfileService.init();
 
-    this.#unsubscribeAuth =
-      authService.subscribe((snapshot) => {
-        const uid =
-          snapshot.user?.uid ?? null;
+      this.#initialized = true;
 
-        if (
-          uid !== this.#uid ||
-          this.#state ===
-            SESSION_STATES.INITIALIZING
-        ) {
-          void this.#synchronize(uid);
-        }
-      });
+      this.#unsubscribeAuth =
+        authService.subscribe(
+          () => {
 
-    if (this.#pendingRequest) {
-      await this.#pendingRequest;
+            const user =
+              authService.getCurrentUser();
+
+            const uid =
+              user?.uid ?? null;
+
+            if (
+              uid === this.#currentUid &&
+
+              this.#state !==
+                SESSION_STATES.INITIALIZING
+            ) {
+              return;
+            }
+
+            void this.#synchronizeSession();
+          }
+        );
+
+      if (
+        this.#state ===
+          SESSION_STATES.INITIALIZING
+      ) {
+        await this.#synchronizeSession();
+      }
+
+      return await this.waitUntilSettled();
+
+    } catch (error) {
+      this.#initialized = false;
+
+      this.#unsubscribeAuth?.();
+
+      this.#unsubscribeAuth = null;
+
+      this.#profile = null;
+
+      this.#error = error;
+
+      this.#state =
+        SESSION_STATES.ERROR;
+
+      this.#notify();
+
+      throw error;
     }
   }
 
@@ -116,101 +155,61 @@ class SessionService {
   // Session synchronization
   // ------------------------------------------------
 
-  #synchronize(uid) {
+  #synchronizeSession() {
     const version =
       ++this.#requestVersion;
 
-    this.#uid = uid;
+    const user =
+      authService.getCurrentUser();
+
+    const uid =
+      user?.uid ?? null;
+
+    this.#currentUid = uid;
 
     this.#profile = null;
 
     this.#error = null;
 
-    this.#pendingRequest = null;
+    // ----------------------------------------------
+    // Unauthenticated session
+    // ----------------------------------------------
 
     if (!uid) {
-      this.#state =
-        SESSION_STATES.UNAUTHENTICATED;
+      this.#pendingPromise = null;
 
       userProfileService.clear();
 
+      this.#state =
+        SESSION_STATES.UNAUTHENTICATED;
+
       this.#notify();
 
-      return Promise.resolve(null);
+      return Promise.resolve(
+        this.getSnapshot()
+      );
     }
+
+    // ----------------------------------------------
+    // Authenticated session
+    // ----------------------------------------------
 
     this.#state =
       SESSION_STATES.LOADING_PROFILE;
 
-    const request = Promise.resolve().then(
-      () => this.#loadProfile(uid, version)
-    );
+    const pending = Promise.resolve()
+      .then(
+        () => this.#loadProfile(
+          uid,
+          version
+        )
+      );
 
-    this.#pendingRequest = request;
+    this.#pendingPromise = pending;
 
     this.#notify();
 
-    return request;
-  }
-
-  // ------------------------------------------------
-  // Profile loading
-  // ------------------------------------------------
-
-  async #loadProfile(uid, version) {
-    try {
-      if (!this.#isCurrentRequest(uid, version)) {
-        return null;
-      }
-
-      const profile =
-        await userProfileService.loadCurrentProfile();
-
-      if (!this.#isCurrentRequest(uid, version)) {
-        return null;
-      }
-
-      this.#profile = profile;
-
-      this.#error = null;
-
-      this.#state =
-        profile.security.mustChangePassword
-          ? SESSION_STATES.PASSWORD_CHANGE_REQUIRED
-          : SESSION_STATES.READY;
-
-      this.#notify();
-
-      return profile;
-
-    } catch (error) {
-      if (!this.#isCurrentRequest(uid, version)) {
-        return null;
-      }
-
-      this.#profile = null;
-
-      this.#state = SESSION_STATES.ERROR;
-
-      this.#error = Object.freeze({
-        code:
-          error?.code ??
-          error?.message ??
-          'session/unknown-error',
-
-        message:
-          getProfileErrorMessage(error),
-      });
-
-      this.#notify();
-
-      return null;
-
-    } finally {
-      if (version === this.#requestVersion) {
-        this.#pendingRequest = null;
-      }
-    }
+    return pending;
   }
 
   // ------------------------------------------------
@@ -218,62 +217,207 @@ class SessionService {
   // ------------------------------------------------
 
   #isCurrentRequest(uid, version) {
-    return (
-      this.#initialized &&
+    const user =
+      authService.getCurrentUser();
 
+    return (
       version === this.#requestVersion &&
 
-      this.#uid === uid &&
+      this.#currentUid === uid &&
 
-      authService.getCurrentUser()?.uid === uid
+      user?.uid === uid
     );
   }
 
   // ------------------------------------------------
-  // Wait for session readiness
+  // Enterprise profile loading
   // ------------------------------------------------
 
-  async waitUntilSettled() {
-    await this.init();
+  async #loadProfile(uid, version) {
+    try {
+      if (
+        !this.#isCurrentRequest(
+          uid,
+          version
+        )
+      ) {
+        return this.getSnapshot();
+      }
 
-    while (this.#pendingRequest) {
-      await this.#pendingRequest;
+      await userProfileService
+        .loadCurrentProfile();
+
+      if (
+        !this.#isCurrentRequest(
+          uid,
+          version
+        )
+      ) {
+        return this.getSnapshot();
+      }
+
+      const profile =
+        userProfileService.getCurrentProfile();
+
+      // --------------------------------------------
+      // Validate enterprise profile
+      // --------------------------------------------
+
+      if (!profile) {
+        throw new Error(
+          'profile/not-found'
+        );
+      }
+
+      if (profile.uid !== uid) {
+        throw new Error(
+          'profile/identity-mismatch'
+        );
+      }
+
+      if (profile.status !== 'active') {
+        throw new Error(
+          'profile/inactive'
+        );
+      }
+
+      if (
+        typeof profile.security
+          ?.mustChangePassword !== 'boolean'
+      ) {
+        throw new Error(
+          'profile/invalid-data'
+        );
+      }
+
+      this.#profile = profile;
+
+      this.#error = null;
+
+      // --------------------------------------------
+      // Mandatory password change
+      // --------------------------------------------
+
+      if (
+        profile.security.mustChangePassword
+      ) {
+        this.#state =
+          SESSION_STATES.PASSWORD_CHANGE_REQUIRED;
+
+      } else {
+
+        // ------------------------------------------
+        // Authorized enterprise session
+        // ------------------------------------------
+
+        this.#state =
+          SESSION_STATES.READY;
+      }
+
+      this.#notify();
+
+    } catch (error) {
+      if (
+        !this.#isCurrentRequest(
+          uid,
+          version
+        )
+      ) {
+        return this.getSnapshot();
+      }
+
+      this.#profile = null;
+
+      this.#error = error;
+
+      this.#state =
+        SESSION_STATES.ERROR;
+
+      this.#notify();
+
+    } finally {
+      if (
+        this.#isCurrentRequest(
+          uid,
+          version
+        )
+      ) {
+        this.#pendingPromise = null;
+      }
     }
 
     return this.getSnapshot();
   }
 
   // ------------------------------------------------
-  // Refresh session
+  // Wait for session initialization
   // ------------------------------------------------
 
-  async refresh() {
-    await this.init();
-
-    const uid =
-      authService.getCurrentUser()?.uid ?? null;
-
+  async waitUntilSettled() {
     if (
-      this.#pendingRequest &&
-      uid === this.#uid
+      !this.#initialized &&
+
+      this.#initializationPromise
     ) {
-      return this.#pendingRequest;
+      await this.#initializationPromise;
     }
 
-    return this.#synchronize(uid);
+    while (this.#pendingPromise) {
+      await this.#pendingPromise;
+    }
+
+    return this.getSnapshot();
   }
 
   // ------------------------------------------------
-  // Current profile
+  // Refresh enterprise session
+  // ------------------------------------------------
+
+  async refresh() {
+    if (!this.#initialized) {
+      return this.init();
+    }
+
+    // If a profile request is already active,
+    // allow it to settle before refreshing.
+
+    await this.waitUntilSettled();
+
+    await this.#synchronizeSession();
+
+    return this.waitUntilSettled();
+  }
+
+  // ------------------------------------------------
+  // Initialization state
+  // ------------------------------------------------
+
+  isInitialized() {
+    return this.#initialized;
+  }
+
+  // ------------------------------------------------
+  // Current session state
+  // ------------------------------------------------
+
+  getState() {
+    return this.#state;
+  }
+
+  // ------------------------------------------------
+  // Current enterprise profile
   // ------------------------------------------------
 
   getCurrentProfile() {
-    const uid =
-      authService.getCurrentUser()?.uid;
+    const user =
+      authService.getCurrentUser();
 
     if (
-      !uid ||
-      this.#profile?.uid !== uid
+      !user?.uid ||
+
+      !this.#profile ||
+
+      this.#profile.uid !== user.uid
     ) {
       return null;
     }
@@ -282,12 +426,8 @@ class SessionService {
   }
 
   // ------------------------------------------------
-  // Session state
+  // Authentication state
   // ------------------------------------------------
-
-  getState() {
-    return this.#state;
-  }
 
   isAuthenticated() {
     return Boolean(
@@ -295,21 +435,74 @@ class SessionService {
     );
   }
 
-  isAuthorized() {
-    return (
-      this.#state === SESSION_STATES.READY &&
+  // ------------------------------------------------
+  // Session loading state
+  // ------------------------------------------------
 
-      this.getCurrentProfile() !== null
+  isLoading() {
+    return (
+      this.#state ===
+        SESSION_STATES.INITIALIZING ||
+
+      this.#state ===
+        SESSION_STATES.LOADING_PROFILE
     );
   }
 
+  // ------------------------------------------------
+  // Mandatory password change
+  // ------------------------------------------------
+
   requiresPasswordChange() {
+    const profile =
+      this.getCurrentProfile();
+
     return (
       this.#state ===
         SESSION_STATES.PASSWORD_CHANGE_REQUIRED &&
 
-      this.getCurrentProfile() !== null
+      profile?.security
+        ?.mustChangePassword === true
     );
+  }
+
+  // ------------------------------------------------
+  // Enterprise authorization
+  // ------------------------------------------------
+
+  isAuthorized() {
+    const profile =
+      this.getCurrentProfile();
+
+    return (
+      this.isAuthenticated() &&
+
+      this.#state ===
+        SESSION_STATES.READY &&
+
+      profile !== null &&
+
+      profile.status === 'active' &&
+
+      profile.security
+        ?.mustChangePassword === false
+    );
+  }
+
+  // ------------------------------------------------
+  // Ready state
+  // ------------------------------------------------
+
+  isReady() {
+    return this.isAuthorized();
+  }
+
+  // ------------------------------------------------
+  // Current session error
+  // ------------------------------------------------
+
+  getError() {
+    return this.#error;
   }
 
   // ------------------------------------------------
@@ -317,73 +510,77 @@ class SessionService {
   // ------------------------------------------------
 
   getSnapshot() {
-    const profile =
-      this.getCurrentProfile();
-
     return Object.freeze({
-      initialized: this.#initialized,
 
-      state: this.#state,
+      initialized:
+        this.#initialized,
 
-      authenticated: this.isAuthenticated(),
+      state:
+        this.#state,
 
-      authorized: this.isAuthorized(),
+      authenticated:
+        this.isAuthenticated(),
+
+      authorized:
+        this.isAuthorized(),
 
       loading:
-        this.#state === SESSION_STATES.INITIALIZING ||
-        this.#state === SESSION_STATES.LOADING_PROFILE,
+        this.isLoading(),
 
       requiresPasswordChange:
         this.requiresPasswordChange(),
 
-      profile,
+      profile:
+        this.getCurrentProfile(),
 
-      error: this.#error,
+      error:
+        this.#error,
+
     });
   }
 
   // ------------------------------------------------
-  // Subscribers
+  // Session subscriptions
   // ------------------------------------------------
 
   subscribe(listener) {
     if (typeof listener !== 'function') {
       throw new TypeError(
-        '[Natural Labs OS] Invalid session subscriber.'
+        'session/invalid-listener'
       );
     }
 
-    this.#subscribers.add(listener);
+    this.#listeners.add(listener);
 
-    try {
-      listener(this.getSnapshot());
-
-    } catch (error) {
-      this.#subscribers.delete(listener);
-
-      throw error;
-    }
+    listener(
+      this.getSnapshot()
+    );
 
     return () => {
-      this.#subscribers.delete(listener);
+      this.#listeners.delete(
+        listener
+      );
     };
   }
 
   // ------------------------------------------------
-  // State notifications
+  // Notify session subscribers
   // ------------------------------------------------
 
   #notify() {
     const snapshot =
       this.getSnapshot();
 
-    for (const listener of this.#subscribers) {
+    for (
+      const listener of
+      [...this.#listeners]
+    ) {
       try {
         listener(snapshot);
 
       } catch (error) {
         console.error(
-          '[Natural Labs OS] Session subscriber error:',
+          '[Natural Labs OS] Session listener failed:',
           error
         );
       }
@@ -391,36 +588,45 @@ class SessionService {
   }
 
   // ------------------------------------------------
-  // Cleanup
+  // Service cleanup
   // ------------------------------------------------
 
   destroy() {
+    // Invalidate pending profile requests.
+
     this.#requestVersion += 1;
+
+    // Remove authentication subscription.
 
     this.#unsubscribeAuth?.();
 
     this.#unsubscribeAuth = null;
 
-    this.#subscribers.clear();
+    // Reset internal state.
 
     this.#initialized = false;
 
     this.#initializationPromise = null;
 
-    this.#pendingRequest = null;
+    this.#pendingPromise = null;
+
+    this.#currentUid = null;
 
     this.#profile = null;
-
-    this.#uid = null;
 
     this.#error = null;
 
     this.#state =
       SESSION_STATES.INITIALIZING;
 
-    userProfileService.destroy();
-  }
+    // Remove enterprise profile information.
 
+    userProfileService.clear();
+
+    // Remove session subscribers.
+
+    this.#listeners.clear();
+  }
 }
 
 // --------------------------------------------------
