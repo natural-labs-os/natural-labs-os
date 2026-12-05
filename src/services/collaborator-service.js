@@ -1,7 +1,7 @@
 /**
  * Natural Labs OS — Collaborator directory
  */
-import { collection, doc, query, where, getDocFromServer, getDocsFromServer } from 'firebase/firestore';
+import { collection, doc, query, where, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { firebaseService } from './firebase-service.js';
 import { authorizationService } from './authorization-service.js';
 import { ROLES } from '../config/roles-config.js';
@@ -45,6 +45,51 @@ class CollaboratorService {
     return Object.freeze(profiles.sort((a, b) => a.displayName.localeCompare(b.displayName, 'es')));
   }
 
+  async updateCollaborator(uid, changes) {
+    const actor = this.requireReader();
+    const db = firebaseService.getFirestore();
+    const ref = doc(db, 'users', uid);
+    const internal = [ROLES.OPERATOR, ROLES.AREA_MANAGER, ROLES.WAREHOUSE_MANAGER];
+    const displayName = String(changes.displayName ?? '').trim().replace(/\s+/g, ' ');
+    if (displayName.length < 2 || displayName.length > 150) throw new Error('collaborator/invalid-name');
+    await runTransaction(db, async transaction => {
+      const snapshot = await transaction.get(ref);
+      this.assertActor(actor);
+      if (!snapshot.exists()) throw new Error('collaborator/not-found');
+      const current = normalizeUserProfile(uid, snapshot.data());
+      if (!authorizationService.canUpdateCollaborator(current)) throw new Error('collaborator/unauthorized');
+      if (changes.expectedRole !== current.role || changes.expectedWarehouseId !== current.warehouseId || JSON.stringify(changes.expectedAreaIds) !== JSON.stringify(current.areaIds)) throw new Error('collaborator/stale');
+      const patch = { displayName };
+      const structural = changes.role !== undefined;
+      const updates = [];
+      if (structural) {
+        const { role, warehouseId, areaIds } = changes;
+        if (current.status !== 'active' || !internal.includes(current.role) || !internal.includes(role) || !authorizationService.canManageRole(role) || !warehouseId || !Array.isArray(areaIds) || new Set(areaIds).size !== areaIds.length || (role === ROLES.WAREHOUSE_MANAGER ? areaIds.length !== 0 : areaIds.length < 1 || areaIds.length > 3) || (actor.role !== ROLES.OWNER && warehouseId !== actor.warehouseId)) throw new Error('collaborator/invalid-assignment');
+        Object.assign(patch, {role, warehouseId, areaIds: [...areaIds]});
+        if (role !== current.role) patch.permissions = [];
+        const oldManager = current.role === ROLES.WAREHOUSE_MANAGER;
+        const newManager = role === ROLES.WAREHOUSE_MANAGER;
+        if (oldManager && (!newManager || warehouseId !== current.warehouseId)) {
+          const oldRef = doc(db, 'warehouses', current.warehouseId);
+          const old = await transaction.get(oldRef);
+          if (!old.exists() || old.data().managerUid !== uid) throw new Error('collaborator/stale');
+          updates.push([oldRef, null]);
+        }
+        if (newManager && (!oldManager || warehouseId !== current.warehouseId)) {
+          const newRef = doc(db, 'warehouses', warehouseId);
+          const target = await transaction.get(newRef);
+          if (!target.exists() || target.data().status !== 'active' || target.data().managerUid !== null) throw new Error('collaborator/warehouse-occupied');
+          updates.push([newRef, uid]);
+        }
+      }
+      this.assertActor(actor);
+      transaction.update(ref, patch);
+      for (const [warehouseRef, managerUid] of updates) {
+        transaction.update(warehouseRef, {managerUid, updatedAt: serverTimestamp(), updatedBy: actor.uid});
+      }
+    });
+  }
+
   async listOrganization() {
     const actor = this.requireReader();
     const db = firebaseService.getFirestore();
@@ -68,7 +113,7 @@ class CollaboratorService {
     }
     this.assertActor(actor);
     const map = items => items.map(item => Object.freeze({
-      id: item.id, name: item.data().name, warehouseId: item.data().warehouseId ?? null,
+      id: item.id, name: item.data().name, status: item.data().status, warehouseId: item.data().warehouseId ?? null, managerUid: item.data().managerUid ?? null,
     })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
     return Object.freeze({ warehouses: Object.freeze(map(warehouses)), areas: Object.freeze(map(areas)) });
   }

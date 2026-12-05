@@ -6,7 +6,9 @@ import { invitationService } from '../../services/invitation-service.js';
 import { authorizationService } from '../../services/authorization-service.js';
 import { PERMISSIONS } from '../../config/permissions-config.js';
 import { getRoleLabel } from '../../config/roles-config.js';
-import { getInvitationStatusLabel, getEffectiveInvitationStatus, getTimestampMillis } from '../../config/invitation-config.js';
+import { getInvitationStatusLabel, getEffectiveInvitationStatus, getTimestampMillis, getInvitationErrorMessage } from '../../config/invitation-config.js';
+
+import { createModal, MODAL_VARIANTS } from '../../components/modal.js';
 
 const STATUS = { active: 'Activo', inactive: 'Inactivo', suspended: 'Suspendido' };
 
@@ -25,7 +27,7 @@ function options(select, items, placeholder) {
 }
 
 function fold(value) {
-  return String(value ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
 function formatDate(value) {
@@ -95,6 +97,13 @@ export function mountCollaboratorsPage(page) {
   let disposed = false, loading = false, failed = false;
   let people = [], invites = [], org = { warehouses: [], areas: [] };
   let view = 'people';
+  let modal = null, acting = false;
+  const canManageInvites = () => authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_CREATE);
+  const inviteRadio = page.querySelector('[value="invites"]');
+  if (!canManageInvites()) {
+    inviteRadio.closest('label').hidden = true;
+    inviteRadio.closest('label').style.display = 'none';
+  }
   const newLink = $('[data-new]');
   newLink.hidden = !authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_CREATE);
   if (newLink.hidden) newLink.style.display = 'none';
@@ -114,9 +123,10 @@ export function mountCollaboratorsPage(page) {
 
   function populateStatuses() {
     status.value = '';
-    const items = view === 'people' ? Object.entries(STATUS) :
-      ['pending', 'accepted', 'revoked', 'expired'].map(value => [value, getInvitationStatusLabel(value)]);
-    options(status, items, 'Todos los estados');
+    const visible = view === 'people';
+    status.closest('.form-field').hidden = !visible;
+    status.closest('.form-field').style.display = visible ? '' : 'none';
+    options(status, Object.entries(STATUS), 'Todos los estados');
   }
 
   function renderSummary() {
@@ -125,7 +135,7 @@ export function mountCollaboratorsPage(page) {
     const counts = [
       ['Colaboradores', people.length],
       ['Activos', people.filter(item => item.status === 'active').length],
-      ['Invitaciones pendientes', invites.filter(item => getEffectiveInvitationStatus(item) === 'pending').length],
+      ...(canManageInvites() ? [['Invitaciones pendientes', invites.filter(item => getEffectiveInvitationStatus(item) === 'pending').length]] : []),
     ];
     for (const [label, count] of counts) {
       const card = el('section', 'card card--stat');
@@ -136,11 +146,143 @@ export function mountCollaboratorsPage(page) {
     }
   }
 
+  async function openAction(item, action) {
+    if (disposed || acting || loading || !canManageInvites()) return;
+    acting = true;
+    error.textContent = '';
+    try {
+      collaboratorService.assertActor(actor);
+      const current = await invitationService.getInvitation(item.token);
+      if (disposed) return;
+      if (!canManageInvites() || !authorizationService.canManageRole(current.role) ||
+          (actor.role !== 'owner' && current.warehouseId !== actor.warehouseId)) {
+        throw new Error('invitation/unauthorized');
+      }
+      if (getEffectiveInvitationStatus(current) !== 'pending') {
+        await load();
+        throw new Error('invitation/invalid-data');
+      }
+      if (action === 'copy') {
+        const content = el('div', 'form');
+        const label = el('label', 'form-field__label', 'Enlace privado de registro');
+        label.htmlFor = 'directory-invite-url';
+        const input = el('input', 'form-input');
+        input.id = label.htmlFor; input.readOnly = true;
+        input.value = invitationService.getInvitationUrl(current.token);
+        const copy = el('button', 'btn btn--secondary', 'Copiar enlace');
+        copy.type = 'button';
+        const feedback = el('p', 'form-field__hint');
+        feedback.setAttribute('role', 'status');
+        copy.addEventListener('click', async () => {
+          try {
+            collaboratorService.assertActor(actor);
+            if (!canManageInvites() || getEffectiveInvitationStatus(current) !== 'pending') throw new Error();
+            await navigator.clipboard.writeText(input.value);
+            feedback.textContent = 'Enlace copiado.';
+          } catch {
+            if (!disposed && canManageInvites() && getEffectiveInvitationStatus(current) === 'pending') {
+              input.focus(); input.select();
+              feedback.textContent = 'Copia manualmente el enlace seleccionado.';
+            } else { input.value = ''; feedback.textContent = 'Enlace no disponible.'; }
+          }
+        });
+        content.append(label, input, copy, feedback);
+        modal = createModal({ title: 'Compartir invitación', description: 'Comparte este enlace únicamente con el colaborador asignado. Su disponibilidad se valida al abrirlo.', content, confirmLabel: 'Cerrar' });
+        await modal.open();
+        input.value = '';
+      } else {
+        modal = createModal({ title: 'Cancelar invitación', description: `¿Cancelar la invitación de ${current.displayName}? El enlace dejará de funcionar. La invitación se eliminará definitivamente y su reserva pendiente quedará libre si todavía le pertenece.`, variant: MODAL_VARIANTS.DANGER, confirmLabel: 'Cancelar invitación', cancelLabel: 'Volver' });
+        const answer = await modal.open();
+        if (answer !== 'confirmed' || disposed) return;
+        collaboratorService.assertActor(actor);
+        await invitationService.revokeInvitation(current.token);
+        if (!disposed) { await load(); if (!failed) feedback.textContent = 'Invitación eliminada correctamente.'; }
+      }
+    } catch (err) {
+      if (!disposed) error.textContent = getInvitationErrorMessage(err);
+    } finally {
+      modal?.destroy(); modal = null; acting = false;
+    }
+  }
+
+  async function editPerson(item) {
+    if (disposed || acting || loading || !authorizationService.canUpdateCollaborator(item)) return;
+    acting = true;
+    error.textContent = '';
+    try {
+      collaboratorService.assertActor(actor);
+      const content = el('div', 'form');
+      const name = el('input', 'form-input');
+      name.value = item.displayName; name.maxLength = 150;
+      const field = (label, control) => {
+        const wrap = el('label', 'form-field');
+        wrap.append(el('span', 'form-field__label', label), control);
+        content.append(wrap);
+      };
+      field('Nombre completo', name);
+      const assignable = item.status === 'active' && ['operator', 'area-manager', 'warehouse-manager'].includes(item.role);
+      const change = el('input'); change.type = 'checkbox'; change.className = 'form-choice__control';
+      const assignment = el('div', 'form');
+      const destination = el('select', 'form-select');
+      const nextRole = el('select', 'form-select');
+      const choices = el('fieldset', 'form-options');
+      if (assignable) {
+        const toggle = el('label', 'form-choice');
+        toggle.append(change, el('span', 'form-choice__label', 'Modificar rol, bodega o áreas'));
+        content.append(toggle, assignment);
+        const roles = authorizationService.getManageableRoles().filter(r => ['operator', 'area-manager', 'warehouse-manager'].includes(r));
+        options(nextRole, roles.map(r => [r, getRoleLabel(r)]), 'Selecciona un rol');
+        nextRole.value = item.role;
+        const roleLabel = el('label', 'form-field'); roleLabel.append(el('span', 'form-field__label', 'Rol empresarial'), nextRole);
+        const label = el('label', 'form-field'); label.append(el('span', 'form-field__label', 'Bodega'), destination);
+        const hint = el('p', 'form-field__hint');
+        assignment.append(roleLabel, label, choices, hint);
+        const renderChoices = () => {
+          choices.replaceChildren(el('legend', 'form-options__legend', 'Áreas (1 a 3)'));
+          const manager = nextRole.value === 'warehouse-manager';
+          choices.style.display = manager ? 'none' : '';
+          if (manager) return;
+          for (const a of org.areas.filter(a => a.status === 'active' && a.warehouseId === destination.value)) {
+            const input = el('input', 'form-choice__control'); input.type = 'checkbox'; input.value = a.id;
+            input.checked = destination.value === item.warehouseId && item.areaIds.includes(a.id);
+            const label = el('label', 'form-choice'); label.append(input, el('span', 'form-choice__label', a.name)); choices.append(label);
+          }
+        };
+        const renderDestinations = () => {
+          const prior = destination.value || item.warehouseId;
+          const allowed = org.warehouses.filter(w => w.status === 'active' && (actor.role === 'owner' || w.id === actor.warehouseId) && (nextRole.value !== 'warehouse-manager' || w.managerUid === null || w.managerUid === item.uid));
+          options(destination, allowed.map(w => [w.id, w.name]), 'Selecciona una bodega');
+          destination.value = allowed.some(w => w.id === prior) ? prior : '';
+          destination.disabled = actor.role !== 'owner';
+          hint.textContent = nextRole.value !== item.role ? 'Al cambiar de rol se retiran los permisos administrativos anteriores. El Owner podrá asignarlos posteriormente.' : 'El traslado conserva las credenciales y permisos actuales. No traslada al resto del personal.';
+          renderChoices();
+        };
+        nextRole.addEventListener('change', renderDestinations);
+        destination.addEventListener('change', renderChoices);
+        change.addEventListener('change', () => { assignment.style.display = change.checked ? '' : 'none'; });
+        assignment.style.display = 'none'; renderDestinations();
+      }
+      modal = createModal({title: 'Editar colaborador', description: `${item.employeeNumber ?? item.email} · ${getRoleLabel(item.role)}`, content, confirmLabel: 'Guardar cambios', cancelLabel: 'Volver'});
+      const answer = await modal.open();
+      if (answer !== 'confirmed' || disposed) return;
+      const changes = {displayName: name.value, expectedRole: item.role, expectedWarehouseId: item.warehouseId, expectedAreaIds: [...item.areaIds]};
+      if (assignable && change.checked) {
+        changes.role = nextRole.value;
+        changes.warehouseId = destination.value;
+        changes.areaIds = nextRole.value === 'warehouse-manager' ? [] : [...choices.querySelectorAll('input:checked')].map(input => input.value);
+      }
+      await collaboratorService.updateCollaborator(item.uid, changes);
+      if (!disposed) { await load(); if (!failed) feedback.textContent = 'Colaborador actualizado correctamente.'; }
+    } catch (err) {
+      if (!disposed) error.textContent = ({'collaborator/invalid-name':'Introduce un nombre de 2 a 150 caracteres.', 'collaborator/invalid-assignment':'Selecciona una bodega válida y entre una y tres áreas.', 'collaborator/stale':'La asignación cambió. Actualiza el directorio antes de continuar.', 'collaborator/warehouse-occupied':'La bodega ya tiene encargado o no está disponible.', 'permission-denied':'Cambio no autorizado o asignación no disponible.'})[err?.code ?? err?.message] ?? 'No se pudo actualizar el colaborador.';
+    } finally { modal?.destroy(); modal = null; acting = false; }
+  }
+
   function render() {
     results.replaceChildren();
     renderSummary();
     if (loading || failed) return;
-    const rows = view === 'people' ? people : invites;
+    const rows = view === 'people' ? people : invites.filter(item => getEffectiveInvitationStatus(item) === 'pending');
     const visible = rows.filter(item =>
       (!role.value || item.role === role.value) &&
       (!status.value || (view === 'people' ? item.status : getEffectiveInvitationStatus(item)) === status.value) &&
@@ -171,6 +313,22 @@ export function mountCollaboratorsPage(page) {
       if (view === 'invites') body.append(el('p', 'form-field__hint', `Creada: ${formatDate(item.createdAt)}`),
         el('p', 'form-field__hint', `Vence: ${formatDate(item.expiresAt)}`));
       card.append(header, body);
+      if (view === 'people' && authorizationService.canUpdateCollaborator(item)) {
+        const footer = el('footer', 'card__footer');
+        const button = el('button', 'btn btn--secondary', 'Editar colaborador');
+        button.type = 'button'; button.addEventListener('click', () => void editPerson(item));
+        footer.append(button); card.append(footer);
+      }
+      if (view === 'invites' && canManageInvites() && getEffectiveInvitationStatus(item) === 'pending') {
+        const footer = el('footer', 'card__footer');
+        for (const [action, label, style] of [['copy', 'Copiar enlace', 'secondary'], ['revoke', 'Cancelar invitación', 'danger']]) {
+          const button = el('button', `btn btn--${style}`, label);
+          button.type = 'button';
+          button.addEventListener('click', () => void openAction(item, action));
+          footer.append(button);
+        }
+        card.append(footer);
+      }
       grid.append(card);
     }
     results.append(grid);
@@ -188,12 +346,23 @@ export function mountCollaboratorsPage(page) {
     try {
       const [p, i, o] = await Promise.all([
         collaboratorService.listCollaborators(),
-        invitationService.listInvitations(),
+        canManageInvites() ? invitationService.listInvitations() : Promise.resolve([]),
         collaboratorService.listOrganization(),
       ]);
       if (disposed) return;
       collaboratorService.assertActor(actor);
-      people = p; invites = i; org = o;
+      people = p; org = o;
+      let available = i;
+      if (view === 'invites' && canManageInvites()) {
+        const cleanup = await invitationService.purgeClosedInvitations(i);
+        if (disposed) return;
+        collaboratorService.assertActor(actor);
+        if (cleanup.removed || cleanup.failed) available = await invitationService.listInvitations();
+        if (disposed) return;
+        collaboratorService.assertActor(actor);
+        if (cleanup.failed) error.textContent = 'Algunas invitaciones antiguas no pudieron depurarse. Intenta actualizar.';
+      }
+      invites = available.filter(item => getEffectiveInvitationStatus(item) === 'pending');
       options(warehouse, org.warehouses.map(item => [item.id, item.name]), 'Todas las bodegas');
       populateAreas();
     } catch (err) {
@@ -225,17 +394,18 @@ export function mountCollaboratorsPage(page) {
   on(area, 'change', render);
   on(warehouse, 'change', () => { populateAreas(); render(); });
   for (const radio of page.querySelectorAll('[name="directory-view"]')) on(radio, 'change', () => {
-    if (radio.checked) { view = radio.value; populateStatuses(); render(); }
+    if (radio.checked && (radio.value !== 'invites' || canManageInvites())) { view = radio.value; populateStatuses(); render(); if (view === 'invites') void load(); }
   });
   on($('[data-clear]'), 'click', () => {
     search.value = role.value = status.value = warehouse.value = area.value = '';
     populateAreas(); render();
   });
-  on(refresh, 'click', load);
+  on(refresh, 'click', () => { if (!acting) void load(); });
   void load();
   return () => {
     disposed = true;
     controller.abort();
+    modal?.destroy(); modal = null;
     people = []; invites = []; org = { warehouses: [], areas: [] };
     results.replaceChildren();
     summary.replaceChildren();

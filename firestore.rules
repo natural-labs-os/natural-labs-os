@@ -497,39 +497,70 @@ service cloud.firestore {
     // ------------------------------------------------
 
     function canReadInvitation(data) {
-      return (
-        hasPermission('collaborators.read')
-        || hasPermission('collaborators.create')
-      )
-      && canManageCollaborator(data);
-    }
-
-    function canRevokeInvitation() {
-      let before = resource.data;
-
-      let after = request.resource.data;
-
       return hasPermission('collaborators.create')
-
-        && canManageCollaborator(before)
-
-        && before.status == 'pending'
-
-        && after.diff(
-          before
-        ).affectedKeys().hasOnly([
-          'status',
-          'revokedAt',
-          'revokedBy'
-        ])
-
-        && after.status == 'revoked'
-
-        && after.revokedAt == request.time
-
-        && after.revokedBy == request.auth.uid;
+        && canManageCollaborator(data);
     }
 
+    // A pending reservation may only disappear with its own invitation.
+    function reservationBelongsTo(id, email) {
+      return exists(identityPath(email))
+        && get(identityPath(email)).data.status == 'pending'
+        && get(identityPath(email)).data.uid == null
+        && get(identityPath(email)).data.email == email
+        && get(identityPath(email)).data.invitationId == id;
+    }
+
+    function canDeleteAdministrativeInvitation(id) {
+      let invite = resource.data;
+      return validToken(id)
+        && canReadInvitation(invite)
+        && ((invite.status in ['pending', 'revoked']
+          && (!reservationBelongsTo(id, invite.email) || !existsAfter(identityPath(invite.email))))
+          || (invite.status == 'accepted' && isOwner()
+            && !reservationBelongsTo(id, invite.email)
+            && legacyReferencesCleared(id, invite)));
+    }
+
+    // Legacy accepted invitations: remove only matching obsolete token references.
+    function legacyReferenceCleared(path, id) {
+      return !exists(path)
+        || get(path).data.get('invitationId', null) != id
+        || (existsAfter(path) && getAfter(path).data.invitationId == null);
+    }
+
+    function legacyReferencesCleared(id, invite) {
+      return validId(invite.acceptedBy)
+        && legacyReferenceCleared(userPath(invite.acceptedBy), id)
+        && legacyReferenceCleared(identityPath(invite.email), id);
+    }
+
+    function canClearLegacyReference(uid, email) {
+      let id = resource.data.invitationId;
+      let invite = get(invitationPath(id)).data;
+      return isOwner()
+        && validToken(id)
+        && invite.status == 'accepted'
+        && invite.acceptedBy == uid
+        && invite.email == email
+        && canManageCollaborator(invite)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invitationId'])
+        && request.resource.data.invitationId == null
+        && !existsAfter(invitationPath(id));
+    }
+
+    function canReleaseReservation(email) {
+      let reservation = resource.data;
+      let id = reservation.invitationId;
+      let invite = get(invitationPath(id)).data;
+      return reservation.email == email
+        && reservation.status == 'pending'
+        && reservation.uid == null
+        && validToken(id)
+        && invite.email == email
+        && invite.status in ['pending', 'revoked']
+        && canReadInvitation(invite)
+        && !existsAfter(invitationPath(id));
+    }
 
     // ------------------------------------------------
     // Atomic collaborator registration
@@ -565,34 +596,33 @@ service cloud.firestore {
       ];
     }
 
-    function acceptedAfter(id, uid) {
-      let invite = getAfter(invitationPath(id)).data;
-      return invite.status == 'accepted'
-        && invite.acceptedBy == uid
-        && invite.acceptedAt == request.time;
+    function consumedAfter(id) {
+      return !existsAfter(invitationPath(id));
     }
 
-    function registeredAfter(id, email, uid) {
+    function registeredAfter(email, uid) {
       let identity = getAfter(identityPath(email)).data;
       return identity.email == email
-        && identity.invitationId == id
+        && identity.invitationId == null
         && identity.status == 'registered'
         && identity.uid == uid;
     }
 
-    function newProfileAfter(id, uid, email) {
+    function newProfileAfter(uid, email) {
       let profile = getAfter(userPath(uid)).data;
       return !exists(userPath(uid))
-        && profile.invitationId == id
+        && profile.invitationId == null
+        && profile.createdAt == request.time
         && profile.email == email
         && profile.status == 'active';
     }
 
     function validRegistrationProfile(uid, profile) {
-      let id = profile.invitationId;
+      let id = get(identityPath(profile.email)).data.invitationId;
       let invite = get(invitationPath(id)).data;
 
       return validToken(id)
+        && profile.invitationId == null
         && registrationActor(invite.email)
         && canReadPublicInvitation(id, invite)
         && validIdentity(invite)
@@ -611,28 +641,22 @@ service cloud.firestore {
         && profile.createdAt == request.time
         && profile.status == 'active'
         && initialSecurity(profile.security)
-        && acceptedAfter(id, uid)
-        && registeredAfter(id, invite.email, uid)
+        && consumedAfter(id)
+        && registeredAfter(invite.email, uid)
         && (
           invite.role != 'warehouse-manager'
           || getAfter(warehousePath(invite.warehouseId)).data.managerUid == uid
         );
     }
 
-    function canAcceptInvitation(id) {
-      let before = resource.data;
-      let after = request.resource.data;
-
+    function canConsumeInvitation(id) {
+      let invite = resource.data;
       return validToken(id)
-        && registrationActor(before.email)
-        && invitationAvailable(before)
-        && after.diff(before).affectedKeys().hasOnly([
-          'status', 'acceptedAt', 'acceptedBy'
-        ])
-        && after.status == 'accepted'
-        && after.acceptedAt == request.time
-        && after.acceptedBy == request.auth.uid
-        && newProfileAfter(id, request.auth.uid, before.email);
+        && registrationActor(invite.email)
+        && invitationAvailable(invite)
+        && newProfileAfter(request.auth.uid, invite.email)
+        && registeredAfter(invite.email, request.auth.uid)
+        && currentReservationMatches(id, invite);
     }
 
     function canRegisterIdentity(email) {
@@ -644,11 +668,12 @@ service cloud.firestore {
         && before.status == 'pending'
         && before.uid == null
         && validToken(before.invitationId)
-        && after.diff(before).affectedKeys().hasOnly(['status', 'uid'])
+        && after.diff(before).affectedKeys().hasOnly(['status', 'uid', 'invitationId'])
+        && after.invitationId == null
         && after.status == 'registered'
         && after.uid == request.auth.uid
-        && newProfileAfter(before.invitationId, request.auth.uid, email)
-        && acceptedAfter(before.invitationId, request.auth.uid);
+        && newProfileAfter(request.auth.uid, email)
+        && consumedAfter(before.invitationId);
     }
 
     function canClaimWarehouse(id) {
@@ -668,12 +693,78 @@ service cloud.firestore {
         && profile.role == 'warehouse-manager'
         && profile.warehouseId == id
         && profile.status == 'active'
-        && validToken(profile.invitationId);
+        && profile.invitationId == null
+        && profile.createdAt == request.time;
     }
 
     // ------------------------------------------------
     // User profiles
     // ------------------------------------------------
+
+    function internalRole(role) {
+      return role in ['operator', 'area-manager', 'warehouse-manager'];
+    }
+
+    function managerAt(profile, id) {
+      return profile.role == 'warehouse-manager' && profile.warehouseId == id;
+    }
+
+    function validStaffTransition(uid, before, after) {
+      return internalRole(before.role) && internalRole(after.role)
+        && before.status == 'active'
+        && (isOwner() || (before.role != 'warehouse-manager'
+          && after.role != 'warehouse-manager' && before.warehouseId == after.warehouseId))
+        && (after.role == 'warehouse-manager'
+          ? (after.areaIds == [] && activeWarehouse(after.warehouseId)
+            && (managerAt(before, after.warehouseId)
+              ? get(warehousePath(after.warehouseId)).data.managerUid == uid
+              : get(warehousePath(after.warehouseId)).data.managerUid == null)
+            && getAfter(warehousePath(after.warehouseId)).data.managerUid == uid)
+          : validOrganization(after))
+        && (before.role != 'warehouse-manager'
+          || managerAt(after, before.warehouseId)
+          || (get(warehousePath(before.warehouseId)).data.managerUid == uid
+            && getAfter(warehousePath(before.warehouseId)).data.managerUid == null));
+    }
+
+    function canEditCollaborator(uid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
+      return hasPermission('collaborators.read')
+        && hasPermission('collaborators.update')
+        && uid != request.auth.uid
+        && canManageCollaborator(before)
+        && canManageCollaborator(after)
+        && changed.hasOnly(['displayName', 'warehouseId', 'areaIds', 'role', 'permissions'])
+        && after.displayName is string
+        && after.displayName.size() >= 2
+        && after.displayName.size() <= 150
+        && (after.role == before.role
+          ? !changed.hasAny(['permissions'])
+          : after.permissions == [])
+        && (!changed.hasAny(['role', 'warehouseId', 'areaIds'])
+          || validStaffTransition(uid, before, after));
+    }
+
+    function ownerMovesManager(id) {
+      let previous = resource.data.managerUid;
+      let next = request.resource.data.managerUid;
+      let uid = previous == null ? next : previous;
+      let before = get(userPath(uid)).data;
+      let after = getAfter(userPath(uid)).data;
+      return isOwner() && validId(uid) && uid != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'managerUid', 'updatedAt', 'updatedBy'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid
+        && before.status == 'active' && after.status == 'active'
+        && internalRole(before.role) && internalRole(after.role)
+        && ((previous == null && next == uid && resource.data.status == 'active'
+            && !managerAt(before, id) && managerAt(after, id))
+          || (previous == uid && next == null
+            && managerAt(before, id) && !managerAt(after, id)));
+    }
 
     match /users/{uid} {
 
@@ -689,7 +780,9 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(registrationFields())
         && validRegistrationProfile(uid, request.resource.data);
 
-      allow update, delete: if false;
+      allow update: if canEditCollaborator(uid)
+        || canClearLegacyReference(uid, resource.data.email);
+      allow delete: if false;
 
     }
 
@@ -713,7 +806,7 @@ service cloud.firestore {
       allow list: if isOwner();
 
       allow update: if isAuthenticated()
-        && canClaimWarehouse(warehouseId);
+        && (ownerMovesManager(warehouseId) || canClaimWarehouse(warehouseId));
 
       allow create, delete: if false;
 
@@ -788,10 +881,10 @@ service cloud.firestore {
           request.resource.data
         );
 
-      allow update: if canAcceptInvitation(invitationId)
-        || canRevokeInvitation();
+      allow update: if false;
 
-      allow delete: if false;
+      allow delete: if canConsumeInvitation(invitationId)
+        || canDeleteAdministrativeInvitation(invitationId);
 
     }
 
@@ -892,13 +985,16 @@ service cloud.firestore {
         && validPendingReservation();
 
       allow update: if canRegisterIdentity(identityId)
+        || (resource.data.status == 'registered'
+          && resource.data.email == identityId
+          && canClearLegacyReference(resource.data.uid, identityId))
         || (
           hasPermission('collaborators.create')
           && resource.data.status == 'pending'
           && canReplaceReservation()
         );
 
-      allow delete: if false;
+      allow delete: if canReleaseReservation(identityId);
 
     }
 

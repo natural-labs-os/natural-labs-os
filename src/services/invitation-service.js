@@ -25,7 +25,7 @@ import {
   getDocFromServer,
   getDocsFromServer,
   writeBatch,
-  updateDoc,
+  runTransaction,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
@@ -36,6 +36,7 @@ import {
 
 import {
   authorizationService,
+  evaluateCollaboratorScope,
 } from './authorization-service.js';
 
 import {
@@ -156,20 +157,8 @@ class InvitationService {
       );
     }
 
-    const canRead =
-      authorizationService.hasPermission(
-        PERMISSIONS.COLLABORATORS_READ
-      );
-
-    const canCreate =
-      authorizationService.hasPermission(
-        PERMISSIONS.COLLABORATORS_CREATE
-      );
-
-    if (!canRead && !canCreate) {
-      throw new Error(
-        'invitation/unauthorized'
-      );
+    if (!authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_CREATE)) {
+      throw new Error('invitation/unauthorized');
     }
 
     return profile;
@@ -556,87 +545,92 @@ class InvitationService {
   // ------------------------------------------------
 
   async revokeInvitation(token) {
-
-    const administrator =
-      this.requireAdministrator(
-        PERMISSIONS.COLLABORATORS_CREATE
-      );
-
-    const invitation =
-      await this.getInvitation(token);
-
-    if (
-      !authorizationService.canManageCollaborator(
-        invitation
-      )
-    ) {
-      throw new Error(
-        'invitation/unauthorized'
-      );
+    const administrator = this.requireAdministrator(PERMISSIONS.COLLABORATORS_CREATE);
+    const invitation = await this.getInvitation(token);
+    if (!evaluateCollaboratorScope(administrator, invitation)) {
+      throw new Error('invitation/unauthorized');
     }
-
-    // ----------------------------------------------
-    // Validate invitation state
-    // ----------------------------------------------
-
-    if (
-      invitation.status !==
-        INVITATION_STATUS.PENDING
-    ) {
-
-      if (
-        invitation.status ===
-          INVITATION_STATUS.ACCEPTED
-      ) {
-        throw new Error(
-          'invitation/already-accepted'
-        );
-      }
-
-      if (
-        invitation.status ===
-          INVITATION_STATUS.REVOKED
-      ) {
-        throw new Error(
-          'invitation/revoked'
-        );
-      }
-
-      throw new Error(
-        'invitation/invalid-data'
-      );
+    if (invitation.status !== INVITATION_STATUS.PENDING) {
+      throw new Error('invitation/invalid-data');
     }
-
-    // ----------------------------------------------
-    // Revoke invitation
-    // ----------------------------------------------
-
-    await updateDoc(
-      this.getInvitationReference(token),
-
-      {
-        status:
-          INVITATION_STATUS.REVOKED,
-
-        revokedAt:
-          serverTimestamp(),
-
-        revokedBy:
-          administrator.uid,
-      }
-    );
-
-    return Object.freeze({
-
-      success: true,
-
-      token,
-
-      status:
-        INVITATION_STATUS.REVOKED,
-    });
+    await this.removeInvitation(invitation);
+    return Object.freeze({ success: true });
   }
 
+  // First try deleting only the invitation. Rules deny this when a
+  // matching pending reservation exists. Then delete both atomically.
+  // A newer or registered reservation can never be deleted by this flow.
+  async removeInvitation(invitation) {
+    const actor = this.requireAdministrator(PERMISSIONS.COLLABORATORS_CREATE);
+    if (!evaluateCollaboratorScope(actor, invitation)) {
+      throw new Error('invitation/unauthorized');
+    }
+    const ref = this.getInvitationReference(invitation.token);
+    const db = this.getFirestore();
+    if (invitation.status === INVITATION_STATUS.ACCEPTED) {
+      if (actor.role !== ROLES.OWNER) throw new Error('invitation/unauthorized');
+      await runTransaction(db, async transaction => {
+        const fresh = await transaction.get(ref);
+        if (!fresh.exists()) return;
+        const data = fresh.data();
+        if (data.status !== INVITATION_STATUS.ACCEPTED || data.email !== invitation.email || !data.acceptedBy) {
+          throw new Error('invitation/invalid-data');
+        }
+        const profileRef = doc(db, 'users', data.acceptedBy);
+        const identityRef = this.getIdentityReference(data.email);
+        const profile = await transaction.get(profileRef);
+        const identity = await transaction.get(identityRef);
+        if (authorizationService.getCurrentProfile()?.uid !== actor.uid) throw new Error('invitation/unauthorized');
+        if (profile.exists() && profile.data().invitationId === invitation.token) {
+          transaction.update(profileRef, { invitationId: null });
+        }
+        if (identity.exists() && identity.data().invitationId === invitation.token) {
+          if (identity.data().status !== 'registered' || identity.data().uid !== data.acceptedBy) throw new Error('invitation/invalid-data');
+          transaction.update(identityRef, { invitationId: null });
+        }
+        transaction.delete(ref);
+      });
+      return;
+    }
+    const single = writeBatch(db);
+    single.delete(ref);
+    try {
+      await single.commit();
+      return;
+    } catch (error) {
+      if (error?.code !== 'permission-denied' || invitation.status === INVITATION_STATUS.ACCEPTED) throw error;
+    }
+    if (authorizationService.getCurrentProfile()?.uid !== actor.uid) {
+      throw new Error('invitation/unauthorized');
+    }
+    const batch = writeBatch(db);
+    batch.delete(ref);
+    batch.delete(this.getIdentityReference(invitation.email));
+    await batch.commit();
+  }
+
+  async purgeClosedInvitations(invitations) {
+    const actor = this.requireInvitationReader();
+    let removed = 0;
+    let failed = 0;
+    // A grace interval reduces accidental deletion from small clock skew.
+    // Explicit cancellation and cleanup share the same admin permission.
+    for (const invitation of invitations) {
+      if (authorizationService.getCurrentProfile()?.uid !== actor.uid) break;
+      const expired = invitation.status === INVITATION_STATUS.PENDING
+        && getTimestampMillis(invitation.expiresAt) != null
+        && getTimestampMillis(invitation.expiresAt) <= Date.now() - 5 * 60 * 1000;
+      if (invitation.status === INVITATION_STATUS.ACCEPTED && actor.role !== ROLES.OWNER) continue;
+      if (!expired && ![INVITATION_STATUS.ACCEPTED, INVITATION_STATUS.REVOKED].includes(invitation.status)) continue;
+      try {
+        await this.removeInvitation(invitation);
+        removed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return Object.freeze({ removed, failed });
+  }
 
   // ------------------------------------------------
   // Accept invitation with isolated Authentication
@@ -695,21 +689,18 @@ class InvitationService {
         },
         createdAt: serverTimestamp(),
         createdBy: invitation.createdBy,
-        invitationId: token,
+        invitationId: null,
       };
 
       const batch = writeBatch(db);
 
       batch.set(profileRef, profile);
 
-      batch.update(inviteRef, {
-        status: INVITATION_STATUS.ACCEPTED,
-        acceptedAt: serverTimestamp(),
-        acceptedBy: uid,
-      });
+      batch.delete(inviteRef);
 
       batch.update(identityRef, {
         status: 'registered',
+        invitationId: null,
         uid,
       });
 
@@ -732,7 +723,8 @@ class InvitationService {
           const data = snapshot.data();
 
           committed = snapshot.exists()
-            && data.invitationId === token
+            && data.invitationId === null
+            && data.createdBy === invitation.createdBy
             && data.email === invitation.email
             && data.status === 'active';
         } catch {
