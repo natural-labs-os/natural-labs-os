@@ -34,7 +34,7 @@ async function checkOrganization(firestore, profile, subject, transaction) {
   const warehouse = (await readDocument(firestore, 'warehouses', profile.warehouseId, transaction)).data();
   if (!warehouse) deny(`${subject}_WAREHOUSE_NOT_FOUND`);
   if (warehouse.status !== 'active') deny(`${subject}_WAREHOUSE_INACTIVE`);
-  if (profile.role === ROLES.WAREHOUSE_MANAGER && warehouse.managerUid !== profile.uid) deny(`${subject}_MANAGER_MISMATCH`);
+  // Manager assignment is authoritative on the validated user profile.
   for (const areaId of profile.areaIds) {
     const area = (await readDocument(firestore, 'areas', areaId, transaction)).data();
     if (!area) deny(`${subject}_AREA_NOT_FOUND`);

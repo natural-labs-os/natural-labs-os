@@ -1,7 +1,7 @@
 /**
  * Natural Labs OS — Collaborator directory
  */
-import { collection, doc, query, where, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, where, getDocFromServer, getDocsFromServer, runTransaction } from 'firebase/firestore';
 import { firebaseService } from './firebase-service.js';
 import { authorizationService } from './authorization-service.js';
 import { ROLES } from '../config/roles-config.js';
@@ -61,32 +61,19 @@ class CollaboratorService {
       if (changes.expectedRole !== current.role || changes.expectedWarehouseId !== current.warehouseId || JSON.stringify(changes.expectedAreaIds) !== JSON.stringify(current.areaIds)) throw new Error('collaborator/stale');
       const patch = { displayName };
       const structural = changes.role !== undefined;
-      const updates = [];
       if (structural) {
         const { role, warehouseId, areaIds } = changes;
         if (current.status !== 'active' || !internal.includes(current.role) || !internal.includes(role) || !authorizationService.canManageRole(role) || !warehouseId || !Array.isArray(areaIds) || new Set(areaIds).size !== areaIds.length || (role === ROLES.WAREHOUSE_MANAGER ? areaIds.length !== 0 : areaIds.length < 1 || areaIds.length > 3) || (actor.role !== ROLES.OWNER && warehouseId !== actor.warehouseId)) throw new Error('collaborator/invalid-assignment');
         Object.assign(patch, {role, warehouseId, areaIds: [...areaIds]});
         if (role !== current.role) patch.permissions = [];
-        const oldManager = current.role === ROLES.WAREHOUSE_MANAGER;
-        const newManager = role === ROLES.WAREHOUSE_MANAGER;
-        if (oldManager && (!newManager || warehouseId !== current.warehouseId)) {
-          const oldRef = doc(db, 'warehouses', current.warehouseId);
-          const old = await transaction.get(oldRef);
-          if (!old.exists() || old.data().managerUid !== uid) throw new Error('collaborator/stale');
-          updates.push([oldRef, null]);
-        }
-        if (newManager && (!oldManager || warehouseId !== current.warehouseId)) {
-          const newRef = doc(db, 'warehouses', warehouseId);
-          const target = await transaction.get(newRef);
-          if (!target.exists() || target.data().status !== 'active' || target.data().managerUid !== null) throw new Error('collaborator/warehouse-occupied');
-          updates.push([newRef, uid]);
+        // Assignment is stored exclusively on the collaborator profile.
+        const target = await transaction.get(doc(db, 'warehouses', warehouseId));
+        if (!target.exists() || target.data().status !== 'active') {
+          throw new Error('collaborator/warehouse-unavailable');
         }
       }
       this.assertActor(actor);
       transaction.update(ref, patch);
-      for (const [warehouseRef, managerUid] of updates) {
-        transaction.update(warehouseRef, {managerUid, updatedAt: serverTimestamp(), updatedBy: actor.uid});
-      }
     });
   }
 
@@ -140,21 +127,15 @@ class CollaboratorService {
       const allowed = next === 'active' ? authorizationService.canActivateCollaborator(current) :
         authorizationService.canDeactivateCollaborator(current);
       if (!allowed) throw new Error('collaborator/unauthorized');
-      let warehouseRef = null;
-      if (current.role === ROLES.WAREHOUSE_MANAGER) {
-        warehouseRef = doc(db, 'warehouses', current.warehouseId);
-        const warehouse = await transaction.get(warehouseRef);
-        if (!warehouse.exists()) throw new Error('collaborator/stale');
-        if (next === 'active' && (warehouse.data().status !== 'active' ||
-            warehouse.data().managerUid !== null)) throw new Error('collaborator/warehouse-occupied');
-        if (next === 'inactive' && warehouse.data().managerUid !== uid) throw new Error('collaborator/stale');
+      if (next === 'active' && current.role === ROLES.WAREHOUSE_MANAGER) {
+        const warehouse = await transaction.get(doc(db, 'warehouses', current.warehouseId));
+        if (!warehouse.exists() || warehouse.data().status !== 'active') {
+          throw new Error('collaborator/warehouse-unavailable');
+        }
       }
       this.assertActor(actor);
+      // Activating or deactivating one manager never changes other profiles.
       transaction.update(ref, { status: next });
-      if (warehouseRef) transaction.update(warehouseRef, {
-        managerUid: next === 'active' ? uid : null,
-        updatedAt: serverTimestamp(), updatedBy: actor.uid,
-      });
     });
   }
 
@@ -181,7 +162,7 @@ class CollaboratorService {
     }
     this.assertActor(actor);
     const map = items => items.map(item => Object.freeze({
-      id: item.id, name: item.data().name, status: item.data().status, warehouseId: item.data().warehouseId ?? null, managerUid: item.data().managerUid ?? null,
+      id: item.id, name: item.data().name, status: item.data().status, warehouseId: item.data().warehouseId ?? null,
     })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
     return Object.freeze({ warehouses: Object.freeze(map(warehouses)), areas: Object.freeze(map(areas)) });
   }

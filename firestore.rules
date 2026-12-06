@@ -29,6 +29,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/collaborator-identities/$(id);
     }
 
+    function registrationLocked(email) {
+      return exists(/databases/$(database)/documents/registration-operations/$(email));
+    }
+
     // ------------------------------------------------
     // Authentication
     // ------------------------------------------------
@@ -91,17 +95,13 @@ service cloud.firestore {
     function isWarehouseManager() {
       return hasActiveSession()
         && currentProfile().role == 'warehouse-manager'
+        && currentProfile().areaIds == []
         && validId(currentProfile().warehouseId);
     }
 
     function hasValidWarehouseAssignment() {
       return isWarehouseManager()
-        && get(
-          warehousePath(currentProfile().warehouseId)
-        ).data.status == 'active'
-        && get(
-          warehousePath(currentProfile().warehouseId)
-        ).data.managerUid == request.auth.uid;
+        && activeWarehouse(currentProfile().warehouseId);
     }
 
     // ------------------------------------------------
@@ -185,7 +185,8 @@ service cloud.firestore {
             && data.warehouseId == actor.warehouseId
             && data.permissions is list
             && data.permissions.size() == 0
-            && issuerWarehouseMatches(actor.warehouseId, request.auth.uid))
+            && actor.areaIds == []
+            && activeWarehouse(actor.warehouseId))
         );
     }
 
@@ -210,12 +211,6 @@ service cloud.firestore {
         ).data.status == 'active';
     }
 
-    function vacantWarehouse(id) {
-      let warehouse = get(warehousePath(id)).data;
-      return validId(id)
-        && warehouse.status == 'active'
-        && warehouse.managerUid == null;
-    }
 
     function validArea(id, warehouseId) {
       let area = get(areaPath(id)).data;
@@ -262,7 +257,7 @@ service cloud.firestore {
           )
           || (
             data.role == 'warehouse-manager'
-            && vacantWarehouse(data.warehouseId)
+            && activeWarehouse(data.warehouseId)
             && data.areaIds.size() == 0
           )
           || (
@@ -423,11 +418,6 @@ service cloud.firestore {
     // Current invitation issuer authorization
     // ------------------------------------------------
 
-    function issuerWarehouseMatches(id, uid) {
-      let warehouse = get(warehousePath(id)).data;
-      return warehouse.status == 'active'
-        && warehouse.managerUid == uid;
-    }
 
     function validIssuer(data) {
       let issuer = get(
@@ -468,9 +458,8 @@ service cloud.firestore {
 
             && data.permissions.size() == 0
 
-            && issuerWarehouseMatches(
-              issuer.warehouseId, data.createdBy
-            )
+            && issuer.areaIds == []
+            && activeWarehouse(issuer.warehouseId)
           )
         );
     }
@@ -548,6 +537,7 @@ service cloud.firestore {
       let invite = resource.data;
       return validToken(id)
         && canReadInvitation(invite)
+        && !registrationLocked(invite.email)
         && ((invite.status in ['pending', 'revoked']
           && (!reservationBelongsTo(id, invite.email) || !existsAfter(identityPath(invite.email))))
           || (invite.status == 'accepted' && isOwner()
@@ -587,6 +577,7 @@ service cloud.firestore {
       let id = reservation.invitationId;
       let invite = get(invitationPath(id)).data;
       return reservation.email == email
+        && !registrationLocked(email)
         && reservation.status == 'pending'
         && reservation.uid == null
         && validToken(id)
@@ -597,141 +588,6 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------
-    // Atomic collaborator registration
-    // ------------------------------------------------
-
-    function registrationActor(email) {
-      return isAuthenticated()
-        && request.auth.token.email == email
-        && request.auth.token.firebase.sign_in_provider == 'password';
-    }
-
-    function initialSecurity(data) {
-      return data is map
-        && data.keys().hasAll([
-          'mustChangePassword', 'passwordChangedAt',
-          'passwordResetAt', 'passwordResetBy'
-        ])
-        && data.keys().hasOnly([
-          'mustChangePassword', 'passwordChangedAt',
-          'passwordResetAt', 'passwordResetBy'
-        ])
-        && data.mustChangePassword == false
-        && data.passwordChangedAt == request.time
-        && data.passwordResetAt == null
-        && data.passwordResetBy == null;
-    }
-
-    function registrationFields() {
-      return [
-        'displayName', 'employeeNumber', 'email', 'role',
-        'warehouseId', 'areaIds', 'permissions', 'status',
-        'security', 'createdAt', 'createdBy', 'invitationId'
-      ];
-    }
-
-    function consumedAfter(id) {
-      return !existsAfter(invitationPath(id));
-    }
-
-    function registeredAfter(email, uid) {
-      let identity = getAfter(identityPath(email)).data;
-      return identity.email == email
-        && identity.invitationId == null
-        && identity.status == 'registered'
-        && identity.uid == uid;
-    }
-
-    function newProfileAfter(uid, email) {
-      let profile = getAfter(userPath(uid)).data;
-      return !exists(userPath(uid))
-        && profile.invitationId == null
-        && profile.createdAt == request.time
-        && profile.email == email
-        && profile.status == 'active';
-    }
-
-    function validRegistrationProfile(uid, profile) {
-      let id = get(identityPath(profile.email)).data.invitationId;
-      let invite = get(invitationPath(id)).data;
-
-      return validToken(id)
-        && profile.invitationId == null
-        && registrationActor(invite.email)
-        && canReadPublicInvitation(id, invite)
-        && validIdentity(invite)
-        && invite.permissions is list
-        && invite.permissions.hasOnly(permissionCatalog())
-        && invite.permissions.toSet().size() == invite.permissions.size()
-        && (invite.role == 'warehouse-manager' || invite.permissions.size() == 0)
-        && profile.displayName == invite.displayName
-        && profile.employeeNumber == invite.employeeNumber
-        && profile.email == invite.email
-        && profile.role == invite.role
-        && profile.warehouseId == invite.warehouseId
-        && profile.areaIds == invite.areaIds
-        && profile.permissions == invite.permissions
-        && profile.createdBy == invite.createdBy
-        && profile.createdAt == request.time
-        && profile.status == 'active'
-        && initialSecurity(profile.security)
-        && consumedAfter(id)
-        && registeredAfter(invite.email, uid)
-        && (
-          invite.role != 'warehouse-manager'
-          || getAfter(warehousePath(invite.warehouseId)).data.managerUid == uid
-        );
-    }
-
-    function canConsumeInvitation(id) {
-      let invite = resource.data;
-      return validToken(id)
-        && registrationActor(invite.email)
-        && invitationAvailable(invite)
-        && newProfileAfter(request.auth.uid, invite.email)
-        && registeredAfter(invite.email, request.auth.uid)
-        && currentReservationMatches(id, invite);
-    }
-
-    function canRegisterIdentity(email) {
-      let before = resource.data;
-      let after = request.resource.data;
-
-      return registrationActor(email)
-        && before.email == email
-        && before.status == 'pending'
-        && before.uid == null
-        && validToken(before.invitationId)
-        && after.diff(before).affectedKeys().hasOnly(['status', 'uid', 'invitationId'])
-        && after.invitationId == null
-        && after.status == 'registered'
-        && after.uid == request.auth.uid
-        && newProfileAfter(request.auth.uid, email)
-        && consumedAfter(before.invitationId);
-    }
-
-    function canClaimWarehouse(id) {
-      let uid = request.auth.uid;
-      let profile = getAfter(userPath(uid)).data;
-
-      return !exists(userPath(uid))
-        && registrationActor(profile.email)
-        && resource.data.status == 'active'
-        && resource.data.managerUid == null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'managerUid', 'updatedAt', 'updatedBy'
-        ])
-        && request.resource.data.managerUid == uid
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.updatedBy == uid
-        && profile.role == 'warehouse-manager'
-        && profile.warehouseId == id
-        && profile.status == 'active'
-        && profile.invitationId == null
-        && profile.createdAt == request.time;
-    }
-
-    // ------------------------------------------------
     // User profiles
     // ------------------------------------------------
 
@@ -739,26 +595,13 @@ service cloud.firestore {
       return role in ['operator', 'area-manager', 'warehouse-manager'];
     }
 
-    function managerAt(profile, id) {
-      return profile.role == 'warehouse-manager' && profile.warehouseId == id;
-    }
 
-    function validStaffTransition(uid, before, after) {
+    function validStaffTransition(before, after) {
       return internalRole(before.role) && internalRole(after.role)
         && before.status == 'active'
         && (isOwner() || (before.role != 'warehouse-manager'
           && after.role != 'warehouse-manager' && before.warehouseId == after.warehouseId))
-        && (after.role == 'warehouse-manager'
-          ? (after.areaIds == [] && activeWarehouse(after.warehouseId)
-            && (managerAt(before, after.warehouseId)
-              ? get(warehousePath(after.warehouseId)).data.managerUid == uid
-              : get(warehousePath(after.warehouseId)).data.managerUid == null)
-            && getAfter(warehousePath(after.warehouseId)).data.managerUid == uid)
-          : validOrganization(after))
-        && (before.role != 'warehouse-manager'
-          || managerAt(after, before.warehouseId)
-          || (get(warehousePath(before.warehouseId)).data.managerUid == uid
-            && getAfter(warehousePath(before.warehouseId)).data.managerUid == null));
+        && validOrganization(after);
     }
 
     // Individual administrative permissions: Owner only.
@@ -797,27 +640,9 @@ service cloud.firestore {
           ? !changed.hasAny(['permissions'])
           : after.permissions == [])
         && (!changed.hasAny(['role', 'warehouseId', 'areaIds'])
-          || validStaffTransition(uid, before, after));
+          || validStaffTransition(before, after));
     }
 
-    function ownerMovesManager(id) {
-      let previous = resource.data.managerUid;
-      let next = request.resource.data.managerUid;
-      let uid = previous == null ? next : previous;
-      let before = get(userPath(uid)).data;
-      let after = getAfter(userPath(uid)).data;
-      return isOwner() && validId(uid) && uid != request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'managerUid', 'updatedAt', 'updatedBy'])
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.updatedBy == request.auth.uid
-        && before.status == 'active' && after.status == 'active'
-        && internalRole(before.role) && internalRole(after.role)
-        && ((previous == null && next == uid && resource.data.status == 'active'
-            && !managerAt(before, id) && managerAt(after, id))
-          || (previous == uid && next == null
-            && managerAt(before, id) && !managerAt(after, id)));
-    }
 
     // Status changes preserve identity, role and assigned permissions.
     function canChangeStaffStatus(uid) {
@@ -829,15 +654,7 @@ service cloud.firestore {
         && ((before.status == 'active' && after.status == 'inactive')
           || (before.status == 'inactive' && after.status == 'active'))
         && canChangeStatusAs(currentProfile(), before, after)
-        && (after.status != 'active' || (after.role == 'warehouse-manager'
-          ? activeWarehouse(after.warehouseId) && after.areaIds == []
-          : validOrganization(after)))
-        && (before.role != 'warehouse-manager'
-          || (before.status == 'active'
-            ? get(warehousePath(before.warehouseId)).data.managerUid == uid
-              && getAfter(warehousePath(before.warehouseId)).data.managerUid == null
-            : get(warehousePath(before.warehouseId)).data.managerUid == null
-              && getAfter(warehousePath(before.warehouseId)).data.managerUid == uid));
+        && (after.status != 'active' || validOrganization(after));
     }
 
     function canChangeStatusAs(actor, before, after) {
@@ -853,27 +670,10 @@ service cloud.firestore {
             && before.warehouseId == actor.warehouseId
             && 'collaborators.read' in actor.get('permissions', [])
             && permission in actor.get('permissions', [])
-            && issuerWarehouseMatches(actor.warehouseId, request.auth.uid)));
+            && actor.areaIds == []
+            && activeWarehouse(actor.warehouseId)));
     }
 
-    function ownerChangesManagerStatus(id) {
-      let previous = resource.data.managerUid;
-      let next = request.resource.data.managerUid;
-      let uid = previous == null ? next : previous;
-      let before = get(userPath(uid)).data;
-      let after = getAfter(userPath(uid)).data;
-      return isOwner() && validId(uid) && uid != request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'managerUid', 'updatedAt', 'updatedBy'])
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.updatedBy == request.auth.uid
-        && managerAt(before, id) && managerAt(after, id)
-        && after.diff(before).affectedKeys().hasOnly(['status'])
-        && ((previous == uid && next == null
-          && before.status == 'active' && after.status == 'inactive')
-          || (previous == null && next == uid && resource.data.status == 'active'
-            && before.status == 'inactive' && after.status == 'active'));
-    }
 
     match /users/{uid} {
 
@@ -884,10 +684,8 @@ service cloud.firestore {
         resource.data
       );
 
-      allow create: if isSelf(uid)
-        && request.resource.data.keys().hasAll(registrationFields())
-        && request.resource.data.keys().hasOnly(registrationFields())
-        && validRegistrationProfile(uid, request.resource.data);
+      // Only the trusted registration backend creates user profiles.
+      allow create: if false;
 
       allow update: if canChangeStaffStatus(uid)
         || canEditCollaborator(uid)
@@ -916,10 +714,8 @@ service cloud.firestore {
 
       allow list: if isOwner();
 
-      allow update: if isAuthenticated()
-        && (ownerChangesManagerStatus(warehouseId) || ownerMovesManager(warehouseId) || canClaimWarehouse(warehouseId));
-
-      allow create, delete: if false;
+      // Manager assignments are stored on users, not on warehouse documents.
+      allow create, update, delete: if false;
 
     }
 
@@ -981,6 +777,8 @@ service cloud.firestore {
           request.resource.data
         )
 
+        && !registrationLocked(request.resource.data.email)
+
         && pendingReservationMatches(
           invitationId,
           request.resource.data
@@ -988,8 +786,7 @@ service cloud.firestore {
 
       allow update: if false;
 
-      allow delete: if canConsumeInvitation(invitationId)
-        || canDeleteAdministrativeInvitation(invitationId);
+      allow delete: if canDeleteAdministrativeInvitation(invitationId);
 
     }
 
@@ -1021,6 +818,8 @@ service cloud.firestore {
           ])
 
           && data.email == identityId
+
+          && !registrationLocked(identityId)
 
           && validToken(data.invitationId)
 
@@ -1086,8 +885,7 @@ service cloud.firestore {
 
       allow create: if isAuthenticated() && validPendingReservation();
 
-      allow update: if canRegisterIdentity(identityId)
-        || (resource.data.status == 'registered'
+      allow update: if (resource.data.status == 'registered'
           && resource.data.email == identityId
           && canClearLegacyReference(resource.data.uid, identityId))
         || (
@@ -1098,6 +896,11 @@ service cloud.firestore {
 
       allow delete: if canReleaseReservation(identityId);
 
+    }
+
+    // Registration operations are exclusively maintained by the Admin SDK.
+    match /registration-operations/{identityId} {
+      allow read, write: if false;
     }
 
     // ------------------------------------------------

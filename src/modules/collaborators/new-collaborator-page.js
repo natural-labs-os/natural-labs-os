@@ -71,15 +71,14 @@ async function loadOrganization(profile) {
       id: item.id,
     }));
 
-  } else {
+  } else if (profile.role === ROLES.WAREHOUSE_MANAGER) {
     const snapshot = await getDocFromServer(
       doc(db, 'warehouses', profile.warehouseId)
     );
 
     if (
       snapshot.exists() &&
-      snapshot.data().status === 'active' &&
-      snapshot.data().managerUid === profile.uid
+      snapshot.data().status === 'active'
     ) {
       warehouses = [{
         ...snapshot.data(),
@@ -873,17 +872,9 @@ export function mountNewCollaboratorPage(page) {
       'Selecciona una bodega'
     );
 
+    // Multiple managers may be assigned to the same active warehouse.
     const available = warehouses.filter(
-      (warehouse) => {
-        if (
-          roleInput.value ===
-          ROLES.WAREHOUSE_MANAGER
-        ) {
-          return warehouse.managerUid === null;
-        }
-
-        return true;
-      }
+      (warehouse) => warehouse.status === 'active'
     );
 
     for (const warehouse of available) {

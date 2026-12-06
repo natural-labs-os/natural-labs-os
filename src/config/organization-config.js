@@ -152,15 +152,6 @@ export function validateWarehouse(data) {
     return false;
   }
 
-  if (
-    data.managerUid !== null &&
-    !isValidOrganizationIdentifier(
-      data.managerUid
-    )
-  ) {
-    return false;
-  }
-
   return true;
 }
 
@@ -215,8 +206,6 @@ export function normalizeWarehouse(id, data) {
     address: data.address.trim(),
 
     status: data.status,
-
-    managerUid: data.managerUid,
 
     createdAt: data.createdAt ?? null,
 

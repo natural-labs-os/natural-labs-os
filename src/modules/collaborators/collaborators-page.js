@@ -251,7 +251,7 @@ export function mountCollaboratorsPage(page) {
         };
         const renderDestinations = () => {
           const prior = destination.value || item.warehouseId;
-          const allowed = org.warehouses.filter(w => w.status === 'active' && (actor.role === 'owner' || w.id === actor.warehouseId) && (nextRole.value !== 'warehouse-manager' || w.managerUid === null || w.managerUid === item.uid));
+          const allowed = org.warehouses.filter(w => w.status === 'active' && (actor.role === 'owner' || w.id === actor.warehouseId));
           options(destination, allowed.map(w => [w.id, w.name]), 'Selecciona una bodega');
           destination.value = allowed.some(w => w.id === prior) ? prior : '';
           destination.disabled = actor.role !== 'owner';
@@ -275,7 +275,7 @@ export function mountCollaboratorsPage(page) {
       await collaboratorService.updateCollaborator(item.uid, changes);
       if (!disposed) { await load(); if (!failed) feedback.textContent = 'Colaborador actualizado correctamente.'; }
     } catch (err) {
-      if (!disposed) error.textContent = ({'collaborator/invalid-name':'Introduce un nombre de 2 a 150 caracteres.', 'collaborator/invalid-assignment':'Selecciona una bodega válida y entre una y tres áreas.', 'collaborator/stale':'La asignación cambió. Actualiza el directorio antes de continuar.', 'collaborator/warehouse-occupied':'La bodega ya tiene encargado o no está disponible.', 'permission-denied':'Cambio no autorizado o asignación no disponible.'})[err?.code ?? err?.message] ?? 'No se pudo actualizar el colaborador.';
+      if (!disposed) error.textContent = ({'collaborator/invalid-name':'Introduce un nombre de 2 a 150 caracteres.', 'collaborator/invalid-assignment':'Selecciona una bodega válida y entre una y tres áreas.', 'collaborator/stale':'La asignación cambió. Actualiza el directorio antes de continuar.', 'collaborator/warehouse-unavailable':'La bodega no está disponible o está inactiva.', 'permission-denied':'Cambio no autorizado o asignación no disponible.'})[err?.code ?? err?.message] ?? 'No se pudo actualizar el colaborador.';
     } finally { modal?.destroy(); modal = null; acting = false; }
   }
 
@@ -383,7 +383,7 @@ export function mountCollaboratorsPage(page) {
     } catch (err) {
       if (!disposed) error.textContent = ({
         'collaborator/stale': 'La información cambió. Actualiza el directorio.',
-        'collaborator/warehouse-occupied': 'La bodega está ocupada o inactiva. No se puede reactivar al encargado.',
+        'collaborator/warehouse-unavailable': 'La bodega no está disponible o está inactiva. No se puede reactivar al encargado.',
         'collaborator/unauthorized': 'No tienes autorización para cambiar este estado.',
         'permission-denied': 'No se autorizó el cambio. Comprueba permisos y asignaciones vigentes.',
       })[err?.code ?? err?.message] ?? 'No se pudo cambiar el estado del colaborador.';

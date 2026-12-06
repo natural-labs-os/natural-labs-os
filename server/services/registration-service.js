@@ -37,14 +37,13 @@ async function readContext(db, tx, token) {
       [ROLES.AREA_MANAGER, ROLES.OPERATOR].includes(invite.role) &&
       issuer.warehouseId === invite.warehouseId &&
       issuer.permissions?.includes(PERMISSIONS.COLLABORATORS_CREATE))) unavailable();
-  let warehouseRef = null;
   if (invite.role !== ROLES.EXTERNAL_PROVIDER) {
     if (!validId(invite.warehouseId)) unavailable();
-    warehouseRef = db.collection('warehouses').doc(invite.warehouseId);
+    const warehouseRef = db.collection('warehouses').doc(invite.warehouseId);
     const warehouse = (await tx.get(warehouseRef)).data();
-    if (!warehouse || warehouse.status !== 'active' ||
-        (invite.role === ROLES.WAREHOUSE_MANAGER && warehouse.managerUid !== null) ||
-        (issuer.role === ROLES.WAREHOUSE_MANAGER && warehouse.managerUid !== invite.createdBy)) unavailable();
+    // The issuer's validated profile and scope were checked above.
+    // Multiple managers may share an active warehouse; no exclusive slot is claimed.
+    if (!warehouse || warehouse.status !== 'active') unavailable();
     for (const id of invite.areaIds) {
       const area = (await tx.get(db.collection('areas').doc(id))).data();
       if (!area || area.status !== 'active' || area.warehouseId !== invite.warehouseId) unavailable();
@@ -56,7 +55,7 @@ async function readContext(db, tx, token) {
       identity.invitationId !== token || identity.status !== 'pending' || identity.uid !== null) unavailable();
   const lockRef = db.collection('registration-operations').doc(invite.email);
   const lock = (await tx.get(lockRef)).data();
-  return { invite, inviteRef, identityRef, warehouseRef, lockRef, lock };
+  return { invite, inviteRef, identityRef, lockRef, lock };
 }
 
 export async function registerCollaborator(token, password, services = getFirebaseAdminServices()) {
@@ -114,9 +113,6 @@ export async function registerCollaborator(token, password, services = getFireba
         createdBy: data.createdBy, invitationId: null,
       });
       tx.update(current.identityRef, { status: 'registered', invitationId: null, uid });
-      if (data.role === ROLES.WAREHOUSE_MANAGER) tx.update(current.warehouseRef, {
-        managerUid: uid, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid,
-      });
       tx.delete(current.inviteRef);
       tx.delete(lockRef);
     });
