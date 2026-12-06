@@ -16,22 +16,27 @@ const unauthenticated = () => { throw new AuthorizationError(401, 'UNAUTHENTICAT
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 128 && id.trim() === id && !id.includes('/') && id !== '.' && id !== '..' && !/^__.*__$/.test(id);
 const invalidTokenCodes = new Set(['auth/argument-error', 'auth/invalid-id-token', 'auth/id-token-expired', 'auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found']);
 
-async function readProfile(firestore, uid, subject) {
+function readDocument(firestore, collection, id, transaction) {
+  const ref = firestore.collection(collection).doc(id);
+  return transaction ? transaction.get(ref) : ref.get();
+}
+
+async function readProfile(firestore, uid, subject, transaction) {
   if (!validId(uid)) deny(`${subject}_UID_INVALID`);
-  const data = (await firestore.collection('users').doc(uid).get()).data();
+  const data = (await readDocument(firestore, 'users', uid, transaction)).data();
   if (!data) deny(`${subject}_PROFILE_NOT_FOUND`);
   if (!validateUserProfile(data)) deny(`${subject}_PROFILE_INVALID`);
   return { ...data, uid };
 }
-async function checkOrganization(firestore, profile, subject) {
+async function checkOrganization(firestore, profile, subject, transaction) {
   if ([ROLES.OWNER, ROLES.EXTERNAL_PROVIDER].includes(profile.role)) return;
   if (!validId(profile.warehouseId) || profile.areaIds.length > 3 || !profile.areaIds.every(validId)) deny(`${subject}_ASSIGNMENTS_INVALID`);
-  const warehouse = (await firestore.collection('warehouses').doc(profile.warehouseId).get()).data();
+  const warehouse = (await readDocument(firestore, 'warehouses', profile.warehouseId, transaction)).data();
   if (!warehouse) deny(`${subject}_WAREHOUSE_NOT_FOUND`);
   if (warehouse.status !== 'active') deny(`${subject}_WAREHOUSE_INACTIVE`);
   if (profile.role === ROLES.WAREHOUSE_MANAGER && warehouse.managerUid !== profile.uid) deny(`${subject}_MANAGER_MISMATCH`);
   for (const areaId of profile.areaIds) {
-    const area = (await firestore.collection('areas').doc(areaId).get()).data();
+    const area = (await readDocument(firestore, 'areas', areaId, transaction)).data();
     if (!area) deny(`${subject}_AREA_NOT_FOUND`);
     if (area.status !== 'active') deny(`${subject}_AREA_INACTIVE`);
     if (area.warehouseId !== profile.warehouseId) deny(`${subject}_AREA_WAREHOUSE_MISMATCH`);
@@ -46,11 +51,14 @@ export async function requireActor(req, services) {
   let token;
   try { token = await services.auth.verifyIdToken(match[1], true); }
   catch (error) { if (invalidTokenCodes.has(error?.code)) unauthenticated(); throw error; }
-  const actor = await readProfile(services.firestore, token.uid, 'ACTOR');
+  if (services.requireRecentAuth && (!Number.isInteger(token.auth_time) || token.auth_time > Date.now() / 1000 + 30 || Date.now() / 1000 - token.auth_time > 300)) {
+    throw new AuthorizationError(401, 'RECENT_LOGIN_REQUIRED');
+  }
+  const actor = await readProfile(services.firestore, token.uid, 'ACTOR', services.transaction);
   if (actor.status !== USER_STATUS.ACTIVE) deny('ACTOR_INACTIVE');
   if (actor.security.mustChangePassword !== false) deny('ACTOR_PASSWORD_CHANGE_REQUIRED');
   if (typeof token.email !== 'string' || actor.email !== token.email) deny('ACTOR_EMAIL_MISMATCH');
-  await checkOrganization(services.firestore, actor, 'ACTOR');
+  await checkOrganization(services.firestore, actor, 'ACTOR', services.transaction);
   return actor;
 }
 
@@ -66,13 +74,13 @@ export async function requirePasswordResetAuthorization(req, targetUid, services
   requirePermission(actor, PERMISSIONS.SECURITY_RESET_PASSWORD);
   if (!validId(targetUid)) throw new AuthorizationError(400, 'INVALID_REQUEST');
   if (targetUid === actor.uid) deny('TARGET_SELF');
-  const target = await readProfile(services.firestore, targetUid, 'TARGET');
+  const target = await readProfile(services.firestore, targetUid, 'TARGET', services.transaction);
   const allowed = actor.role === ROLES.OWNER
     ? [ROLES.WAREHOUSE_MANAGER, ROLES.AREA_MANAGER, ROLES.OPERATOR, ROLES.EXTERNAL_PROVIDER].includes(target.role)
     : actor.role === ROLES.WAREHOUSE_MANAGER && [ROLES.AREA_MANAGER, ROLES.OPERATOR].includes(target.role) && actor.warehouseId === target.warehouseId;
   if (!allowed) deny('TARGET_SCOPE_DENIED');
   if (target.status !== USER_STATUS.ACTIVE) deny('TARGET_INACTIVE');
-  await checkOrganization(services.firestore, target, 'TARGET');
+  await checkOrganization(services.firestore, target, 'TARGET', services.transaction);
   let account;
   try { account = await services.auth.getUser(target.uid); }
   catch (error) { if (error?.code === 'auth/user-not-found') deny('TARGET_AUTH_NOT_FOUND'); throw error; }
