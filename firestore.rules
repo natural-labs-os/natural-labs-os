@@ -155,6 +155,34 @@ service cloud.firestore {
       );
     }
 
+    // Evaluate invitation creation with one actor lookup.
+    function canCreateInvitationInScope(data) {
+      return isAuthenticated()
+        && canCreateInvitationAs(currentProfile(), data);
+    }
+
+    function canCreateInvitationAs(actor, data) {
+      return actor.status == 'active'
+        && actor.security.mustChangePassword == false
+        && request.auth.token.email == actor.email
+        && (
+          (actor.role == 'owner'
+            && data.role in [
+              'warehouse-manager', 'area-manager',
+              'operator', 'external-provider'
+            ])
+          || (actor.role == 'warehouse-manager'
+            && validId(actor.warehouseId)
+            && actor.get('permissions', []) is list
+            && 'collaborators.create' in actor.get('permissions', [])
+            && data.role in ['area-manager', 'operator']
+            && data.warehouseId == actor.warehouseId
+            && data.permissions is list
+            && data.permissions.size() == 0
+            && issuerWarehouseMatches(actor.warehouseId, request.auth.uid))
+        );
+    }
+
     function canReadCollaborator(data) {
       return hasPermission('collaborators.read')
         && canManageCollaborator(data);
@@ -878,13 +906,7 @@ service cloud.firestore {
 
       allow create: if validToken(invitationId)
 
-        && hasPermission(
-          'collaborators.create'
-        )
-
-        && canManageCollaborator(
-          request.resource.data
-        )
+        && canCreateInvitationInScope(request.resource.data)
 
         && validNewInvitation(
           request.resource.data
@@ -949,7 +971,7 @@ service cloud.firestore {
 
           && invitationAvailable(invite)
 
-          && canManageCollaborator(invite);
+          && canCreateInvitationInScope(invite);
       }
 
       function canReplaceReservation() {
@@ -993,10 +1015,7 @@ service cloud.firestore {
 
       allow list: if false;
 
-      allow create: if hasPermission(
-          'collaborators.create'
-        )
-        && validPendingReservation();
+      allow create: if isAuthenticated() && validPendingReservation();
 
       allow update: if canRegisterIdentity(identityId)
         || (resource.data.status == 'registered'
