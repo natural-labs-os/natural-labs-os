@@ -4,7 +4,7 @@
 import { collaboratorService } from '../../services/collaborator-service.js';
 import { invitationService } from '../../services/invitation-service.js';
 import { authorizationService } from '../../services/authorization-service.js';
-import { PERMISSIONS } from '../../config/permissions-config.js';
+import { PERMISSIONS, getEligibleRolePermissions, getPermissionLabel, getPermissionDescription } from '../../config/permissions-config.js';
 import { getRoleLabel } from '../../config/roles-config.js';
 import { getInvitationStatusLabel, getEffectiveInvitationStatus, getTimestampMillis, getInvitationErrorMessage } from '../../config/invitation-config.js';
 
@@ -278,6 +278,80 @@ export function mountCollaboratorsPage(page) {
     } finally { modal?.destroy(); modal = null; acting = false; }
   }
 
+  function canManagePermissions(item) {
+    return authorizationService.getCurrentProfile()?.role === 'owner' &&
+      item.role === 'warehouse-manager' &&
+      authorizationService.canAssignPermissions(item, []);
+  }
+
+  async function editPermissions(item) {
+    if (disposed || acting || loading || !canManagePermissions(item)) return;
+    acting = true;
+    error.textContent = '';
+    try {
+      collaboratorService.assertActor(actor);
+      const content = el('div', 'form');
+      const eligible = getEligibleRolePermissions(item.role);
+      const choices = el('fieldset', 'form-options');
+      choices.append(el('legend', 'form-options__legend', 'Permisos administrativos'));
+      const count = el('p', 'form-field__hint');
+      count.setAttribute('role', 'status');
+      const toggle = el('button', 'btn btn--ghost', 'Seleccionar todos');
+      toggle.type = 'button';
+      const controls = eligible.map(permission => {
+        const input = el('input', 'form-choice__control');
+        input.type = 'checkbox';
+        input.value = permission;
+        input.checked = item.permissions.includes(permission);
+        const label = el('label', 'form-choice');
+        const text = el('span', 'form-choice__label');
+        const detail = el('small', 'form-field__hint', getPermissionDescription(permission));
+        detail.style.display = 'block';
+        text.append(el('span', '', getPermissionLabel(permission)), detail);
+        label.append(input, text);
+        choices.append(label);
+        return input;
+      });
+      const sync = () => {
+        const selected = controls.filter(input => input.checked).length;
+        count.textContent = `${selected} de ${controls.length} permisos concedidos.`;
+        toggle.textContent = selected === controls.length ? 'Retirar todos' : 'Seleccionar todos';
+      };
+      choices.addEventListener('change', sync);
+      toggle.addEventListener('click', () => {
+        const checked = !controls.every(input => input.checked);
+        controls.forEach(input => { input.checked = checked; });
+        sync();
+      });
+      content.append(count, toggle, choices,
+        el('p', 'form-field__hint', 'Los permisos de activación, desactivación y restablecimiento estarán disponibles cuando sus módulos se habiliten. Los cambios se aplican al acceso empresarial, no a las credenciales.'));
+      sync();
+      modal = createModal({
+        title: 'Administrar permisos',
+        description: `${item.displayName} · ${item.employeeNumber ?? item.email}`,
+        content, confirmLabel: 'Guardar permisos', cancelLabel: 'Cancelar',
+      });
+      const answer = await modal.open();
+      if (answer !== 'confirmed' || disposed) return;
+      collaboratorService.assertActor(actor);
+      const selected = controls.filter(input => input.checked).map(input => input.value);
+      await collaboratorService.updatePermissions(item.uid, selected, [...item.permissions], item.warehouseId);
+      if (!disposed) {
+        await load();
+        if (!failed) feedback.textContent = 'Permisos actualizados correctamente.';
+      }
+    } catch (err) {
+      if (!disposed) error.textContent = ({
+        'collaborator/stale': 'El perfil o sus permisos cambiaron. Actualiza el directorio.',
+        'collaborator/invalid-permissions': 'La selección contiene permisos no válidos.',
+        'collaborator/unauthorized': 'No tienes autorización para modificar estos permisos.',
+        'permission-denied': 'No tienes autorización para modificar estos permisos.',
+      })[err?.code ?? err?.message] ?? 'No se pudieron actualizar los permisos.';
+    } finally {
+      modal?.destroy(); modal = null; acting = false;
+    }
+  }
+
   function render() {
     results.replaceChildren();
     renderSummary();
@@ -313,11 +387,19 @@ export function mountCollaboratorsPage(page) {
       if (view === 'invites') body.append(el('p', 'form-field__hint', `Creada: ${formatDate(item.createdAt)}`),
         el('p', 'form-field__hint', `Vence: ${formatDate(item.expiresAt)}`));
       card.append(header, body);
-      if (view === 'people' && authorizationService.canUpdateCollaborator(item)) {
+      if (view === 'people') {
         const footer = el('footer', 'card__footer');
-        const button = el('button', 'btn btn--secondary', 'Editar colaborador');
-        button.type = 'button'; button.addEventListener('click', () => void editPerson(item));
-        footer.append(button); card.append(footer);
+        if (authorizationService.canUpdateCollaborator(item)) {
+          const button = el('button', 'btn btn--secondary', 'Editar colaborador');
+          button.type = 'button'; button.addEventListener('click', () => void editPerson(item));
+          footer.append(button);
+        }
+        if (canManagePermissions(item)) {
+          const button = el('button', 'btn btn--secondary', 'Administrar permisos');
+          button.type = 'button'; button.addEventListener('click', () => void editPermissions(item));
+          footer.append(button);
+        }
+        if (footer.childElementCount) card.append(footer);
       }
       if (view === 'invites' && canManageInvites() && getEffectiveInvitationStatus(item) === 'pending') {
         const footer = el('footer', 'card__footer');

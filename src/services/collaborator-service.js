@@ -5,7 +5,7 @@ import { collection, doc, query, where, getDocFromServer, getDocsFromServer, run
 import { firebaseService } from './firebase-service.js';
 import { authorizationService } from './authorization-service.js';
 import { ROLES } from '../config/roles-config.js';
-import { PERMISSIONS } from '../config/permissions-config.js';
+import { PERMISSIONS, getEligibleRolePermissions } from '../config/permissions-config.js';
 import { normalizeUserProfile } from '../config/user-profile-config.js';
 
 class CollaboratorService {
@@ -87,6 +87,40 @@ class CollaboratorService {
       for (const [warehouseRef, managerUid] of updates) {
         transaction.update(warehouseRef, {managerUid, updatedAt: serverTimestamp(), updatedBy: actor.uid});
       }
+    });
+  }
+
+  async updatePermissions(uid, permissions, expectedPermissions, expectedWarehouseId) {
+    const actor = this.requireReader();
+    if (actor.role !== ROLES.OWNER || actor.uid === uid ||
+        !authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_ASSIGN_PERMISSIONS)) {
+      throw new Error('collaborator/unauthorized');
+    }
+    const eligible = getEligibleRolePermissions(ROLES.WAREHOUSE_MANAGER);
+    if (!Array.isArray(permissions) || new Set(permissions).size !== permissions.length ||
+        !permissions.every(permission => eligible.includes(permission))) {
+      throw new Error('collaborator/invalid-permissions');
+    }
+    if (!Array.isArray(expectedPermissions)) throw new Error('collaborator/stale');
+    const next = eligible.filter(permission => permissions.includes(permission));
+    const expected = [...expectedPermissions].sort();
+    const db = firebaseService.getFirestore();
+    const ref = doc(db, 'users', uid);
+    await runTransaction(db, async transaction => {
+      const snapshot = await transaction.get(ref);
+      this.assertActor(actor);
+      if (!snapshot.exists()) throw new Error('collaborator/not-found');
+      const current = normalizeUserProfile(uid, snapshot.data());
+      if (current.role !== ROLES.WAREHOUSE_MANAGER ||
+          authorizationService.getCurrentProfile()?.role !== ROLES.OWNER ||
+          !authorizationService.canAssignPermissions(current, next)) {
+        throw new Error('collaborator/unauthorized');
+      }
+      if (current.warehouseId !== expectedWarehouseId ||
+          JSON.stringify([...current.permissions].sort()) !== JSON.stringify(expected)) {
+        throw new Error('collaborator/stale');
+      }
+      transaction.update(ref, { permissions: next });
     });
   }
 

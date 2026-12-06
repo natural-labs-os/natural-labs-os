@@ -727,6 +727,19 @@ service cloud.firestore {
             && getAfter(warehousePath(before.warehouseId)).data.managerUid == null));
     }
 
+    // Individual administrative permissions: Owner only.
+    function canAssignStaffPermissions(uid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return isOwner()
+        && uid != request.auth.uid
+        && before.role == 'warehouse-manager'
+        && after.diff(before).affectedKeys().hasOnly(['permissions'])
+        && after.permissions is list
+        && after.permissions.hasOnly(permissionCatalog())
+        && after.permissions.toSet().size() == after.permissions.size();
+    }
+
     function canEditCollaborator(uid) {
       let before = resource.data;
       let after = request.resource.data;
@@ -781,6 +794,7 @@ service cloud.firestore {
         && validRegistrationProfile(uid, request.resource.data);
 
       allow update: if canEditCollaborator(uid)
+        || canAssignStaffPermissions(uid)
         || canClearLegacyReference(uid, resource.data.email);
       allow delete: if false;
 
