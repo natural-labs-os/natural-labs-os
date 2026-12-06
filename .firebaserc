@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "natural-labs-os"
+    "dev": "natural-labs-os",
+    "prod": "natural-labs-os-prod"
   }
 }
