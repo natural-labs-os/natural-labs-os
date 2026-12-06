@@ -6,18 +6,9 @@
  * Service — Collaborator Invitations
  */
 
-import { initializeApp, deleteApp } from 'firebase/app';
-
-import {
-  initializeAuth,
-  inMemoryPersistence,
-  createUserWithEmailAndPassword,
-} from 'firebase/auth';
-
 import { validatePassword } from '../config/auth-config.js';
 
 import {
-  getFirestore,
   collection,
   doc,
   query,
@@ -633,135 +624,36 @@ class InvitationService {
   }
 
   // ------------------------------------------------
-  // Accept invitation with isolated Authentication
+  // Register through the server; no client-side account or profile creation.
   // ------------------------------------------------
 
   async registerCollaborator(token, password) {
     validatePassword(password);
-
-    if (firebaseService.getAuth().currentUser) {
-      throw new Error('auth/already-authenticated');
-    }
-
+    if (firebaseService.getAuth().currentUser) throw new Error('auth/already-authenticated');
+    if (!isValidInvitationToken(token)) throw new Error('invitation/invalid-token');
     const invitation = await this.getAvailableInvitation(token);
-
-    // Use the same Firebase project, but a separate in-memory Auth.
-    const app = initializeApp(
-      firebaseService.getApp().options,
-      `nlos-registration-${generateInvitationToken()}`
-    );
-
-    let createdUser = null;
-    let committed = false;
-
+    let response, result;
     try {
-      const auth = initializeAuth(app, {
-        persistence: inMemoryPersistence,
+      response = await fetch('/api/auth/register-collaborator', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ token, password }),
       });
-
-      const db = getFirestore(app);
-
-      const credential = await createUserWithEmailAndPassword(
-        auth, invitation.email, password
-      );
-
-      createdUser = credential.user;
-
-      const uid = createdUser.uid;
-      const profileRef = doc(db, 'users', uid);
-      const inviteRef = doc(db, invitationConfig.collection, token);
-      const identityRef = doc(db, IDENTITY_COLLECTION, invitation.email);
-
-      const profile = {
-        displayName: invitation.displayName,
-        employeeNumber: invitation.employeeNumber,
-        email: invitation.email,
-        role: invitation.role,
-        warehouseId: invitation.warehouseId,
-        areaIds: [...invitation.areaIds],
-        permissions: [...invitation.permissions],
-        status: 'active',
-        security: {
-          mustChangePassword: false,
-          passwordChangedAt: serverTimestamp(),
-          passwordResetAt: null,
-          passwordResetBy: null,
-        },
-        createdAt: serverTimestamp(),
-        createdBy: invitation.createdBy,
-        invitationId: null,
-      };
-
-      const batch = writeBatch(db);
-
-      batch.set(profileRef, profile);
-
-      batch.delete(inviteRef);
-
-      batch.update(identityRef, {
-        status: 'registered',
-        invitationId: null,
-        uid,
-      });
-
-      if (invitation.role === ROLES.WAREHOUSE_MANAGER) {
-        batch.update(doc(db, 'warehouses', invitation.warehouseId), {
-          managerUid: uid,
-          updatedAt: serverTimestamp(),
-          updatedBy: uid,
-        });
-      }
-
-      try {
-        await batch.commit();
-        committed = true;
-      } catch (error) {
-        // A response can be lost after the server commits the batch.
-        // Never delete an account or attach an existing account automatically.
-        try {
-          const snapshot = await getDocFromServer(profileRef);
-          const data = snapshot.data();
-
-          committed = snapshot.exists()
-            && data.invitationId === null
-            && data.createdBy === invitation.createdBy
-            && data.email === invitation.email
-            && data.status === 'active';
-        } catch {
-          committed = false;
-        }
-
-        if (!committed) {
-          throw new Error('invitation/registration-incomplete');
-        }
-      }
-
-      return Object.freeze({
-        uid,
-        identifier: invitation.employeeNumber ?? invitation.email,
-        registered: true,
-      });
-
-    } catch (error) {
-      if (createdUser && !committed) {
-        throw new Error('invitation/registration-incomplete');
-      }
-
-      if (error?.code === 'auth/email-already-in-use') {
-        throw new Error('invitation/identity-unavailable');
-      }
-
-      throw error;
-
-    } finally {
-      // Deleting the local app instance is not deleting the Auth account.
-      // Do not turn a completed registration into an error on cleanup.
-      try {
-        await deleteApp(app);
-      } catch {
-        // The temporary Auth only uses in-memory persistence.
-      }
+      result = await response.json();
+    } catch {
+      throw new Error('invitation/registration-incomplete');
+    } finally { password = ''; }
+    if (!response.ok || result?.ok !== true) {
+      const allowed = new Set(['permission-denied', 'invitation/invalid-token', 'invitation/invalid-data',
+        'invitation/identity-unavailable', 'invitation/registration-incomplete', 'auth/missing-password',
+        'auth/weak-password', 'auth/password-too-long']);
+      throw new Error(allowed.has(result?.code) ? result.code : 'invitation/registration-incomplete');
     }
+    if (result.registered !== true || typeof result.uid !== 'string' || !result.uid ||
+        result.identifier !== (invitation.employeeNumber ?? invitation.email)) {
+      throw new Error('invitation/registration-incomplete');
+    }
+    return Object.freeze({ uid: result.uid, identifier: result.identifier, registered: true });
   }
 
   // ------------------------------------------------
