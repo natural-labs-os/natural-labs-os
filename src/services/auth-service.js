@@ -85,6 +85,14 @@ class AuthService {
         '[Natural Labs OS] Authentication Service initialized.'
       );
 
+      if (
+        import.meta.env.VITE_APP_ENV === 'development' &&
+        new URLSearchParams(window.location.search).get('backend-health-test') === '1' &&
+        this.isAuthenticated()
+      ) {
+        void this.#runBackendHealthDiagnostic();
+      }
+
       return this;
 
     } catch (error) {
@@ -202,6 +210,64 @@ class AuthService {
 
   getCurrentUser() {
     return this.#user;
+  }
+
+  /**
+   * Returns a current Firebase ID token for authenticated API requests.
+   * Never log or persist the returned token.
+   */
+  async getIdToken(forceRefresh = false) {
+    this.#assertInitialized();
+
+    const user = this.#auth.currentUser;
+
+    if (!user || !this.isAuthenticated()) {
+      throw new Error('auth/not-authenticated');
+    }
+
+    const token = await user.getIdToken(forceRefresh);
+
+    if (this.#auth?.currentUser !== user || !this.isAuthenticated()) {
+      throw new Error('auth/session-changed');
+    }
+
+    return token;
+  }
+
+  // Temporary Preview-only diagnostic. Remove after stage 015.11.1.3.
+  async #runBackendHealthDiagnostic() {
+    try {
+      const token = await this.getIdToken(true);
+      const response = await fetch('/api/security/health', {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      });
+
+      const result = await response.json();
+      const allowedCodes = [
+        'UNAUTHENTICATED',
+        'FORBIDDEN',
+        'BACKEND_UNAVAILABLE',
+        'METHOD_NOT_ALLOWED',
+      ];
+
+      console.info('[Natural Labs OS] Backend health HTTP:', response.status);
+      console.info('[Natural Labs OS] Backend health result:', {
+        ok: result.ok === true,
+        code: allowedCodes.includes(result.code) ? result.code : undefined,
+        authentication: result.authentication === true,
+        firestore: result.firestore === true,
+        authorized: result.authorized === true,
+      });
+    } catch {
+      console.error('[Natural Labs OS] Backend health diagnostic failed.');
+    }
   }
 
   getSnapshot() {
