@@ -99,3 +99,4 @@ export async function resetCollaboratorPassword(target, currentPassword, expecte
     busy = false;
   }
 }
+console.log("ready")
