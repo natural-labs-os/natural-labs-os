@@ -93,6 +93,11 @@ class AuthService {
         void this.#runBackendHealthDiagnostic();
       }
 
+      if (import.meta.env.VITE_APP_ENV === 'development' && this.isAuthenticated()) {
+        const targetUid = new URLSearchParams(window.location.search).get('backend-reset-test');
+        if (targetUid) void this.#runResetAuthorizationDiagnostic(targetUid);
+      }
+
       return this;
 
     } catch (error) {
@@ -267,6 +272,34 @@ class AuthService {
       });
     } catch {
       console.error('[Natural Labs OS] Backend health diagnostic failed.');
+    }
+  }
+
+  // Temporary development-only diagnostic; never logs the ID token.
+  async #runResetAuthorizationDiagnostic(targetUid) {
+    try {
+      const token = await this.getIdToken(true);
+      const response = await fetch('/api/security/authorize-reset', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ targetUid }),
+      });
+      const result = await response.json();
+      console.info('[Natural Labs OS] Reset authorization HTTP:', response.status);
+      console.info('[Natural Labs OS] Reset authorization result:', {
+        ok: result.ok === true,
+        authorized: result.authorized === true,
+        code: ['UNAUTHENTICATED', 'FORBIDDEN', 'INVALID_REQUEST', 'NOT_FOUND', 'BACKEND_UNAVAILABLE'].includes(result.code) ? result.code : undefined,
+      });
+    } catch {
+      console.error('[Natural Labs OS] Reset authorization diagnostic failed.');
     }
   }
 
