@@ -1,4 +1,4 @@
-/** Natural Labs OS — Preview-only password reset pilot. */
+/** Natural Labs OS — Administrative password reset. */
 import { AuthorizationError } from '../../server/services/authorization-service.js';
 import { resetPassword } from '../../server/services/password-service.js';
 

@@ -1,3 +1,4 @@
+import { createMandatoryPasswordForm } from './modules/auth/mandatory-password-change.js';
 /**
  * Natural Labs OS
  * Enterprise Operations System
@@ -120,6 +121,7 @@ let authOutletClass = '';
 let restrictedPanel = null;
 let restrictedLogoutPanel = null;
 let retryButton = null;
+let mandatoryPasswordForm = null;
 
 let unsubscribeSession = null;
 let unsubscribeAuth = null;
@@ -423,6 +425,8 @@ function renderRestrictedPanel() {
     </button>
   `;
 
+  mandatoryPasswordForm = createMandatoryPasswordForm();
+  restrictedPanel.append(mandatoryPasswordForm.element);
   outlet.after(restrictedPanel);
 
   retryButton = restrictedPanel.querySelector(
@@ -496,6 +500,8 @@ function applySessionState(
 
   const restricted =
     !authorized && !unauthenticated;
+  const mandatory = session.state === SESSION_STATES.PASSWORD_CHANGE_REQUIRED;
+  mandatoryPasswordForm?.setVisible(mandatory);
 
   // Prevent previous content from being
   // displayed during session transitions.
@@ -532,10 +538,10 @@ function applySessionState(
 
   setElementHidden(
     retryButton,
-    session.loading
+    session.loading || mandatory
   );
 
-  retryButton.disabled = session.loading;
+  retryButton.disabled = session.loading || mandatory;
 
   if (
     (authorized || unauthenticated) &&
@@ -596,7 +602,7 @@ function updateRestrictedMessage(session) {
         'Actualización de contraseña requerida';
 
       message.textContent =
-        'Tu cuenta requiere actualizar su contraseña. Comunícate con tu administrador.';
+        'Establece una nueva contraseña personal para recuperar tu acceso. Después deberás iniciar sesión nuevamente.';
 
       break;
 
@@ -630,8 +636,9 @@ function updateRestrictedMessage(session) {
 function endInactiveSession() {
   const session = sessionService.getSnapshot();
   if (disposed || endingInactiveSession || !session.authenticated ||
-      session.error?.code !== 'profile/inactive' || authService.getSnapshot().busy) return;
+      !['profile/inactive', 'profile/reauth-required'].includes(session.error?.code) || authService.getSnapshot().busy) return;
   endingInactiveSession = true;
+  inactiveNotice.textContent = session.error?.code === 'profile/inactive' ? 'Tu cuenta ha sido desactivada. Comunícate con tu administrador.' : 'Tu sesión anterior ha finalizado. Ingresa con tu contraseña actual.';
   setElementHidden(inactiveNotice, false);
   // Leave the restricted panel available if local sign-out fails.
   void authService.signOut().catch(() => {
@@ -1052,6 +1059,8 @@ function cleanup() {
   authOutletAnchor = null;
   appOutletAnchor = null;
 
+  mandatoryPasswordForm?.setVisible(false);
+  mandatoryPasswordForm = null;
   restrictedPanel = null;
   restrictedLogoutPanel = null;
   retryButton = null;

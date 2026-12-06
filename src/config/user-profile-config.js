@@ -220,7 +220,8 @@ function validateSecurity(security) {
     security &&
     typeof security === 'object' &&
     !Array.isArray(security) &&
-    typeof security.mustChangePassword === 'boolean'
+    typeof security.mustChangePassword === 'boolean' &&
+    (security.authTimeCutoff === undefined || (Number.isSafeInteger(security.authTimeCutoff) && security.authTimeCutoff >= 0))
   );
 }
 
@@ -356,6 +357,11 @@ export function normalizeUserProfile(uid, data) {
 
       passwordResetBy:
         data.security.passwordResetBy ?? null,
+
+      passwordResetOperation: data.security.passwordResetOperation
+        ? Object.freeze({ state: data.security.passwordResetOperation.state }) : null,
+
+      authTimeCutoff: data.security.authTimeCutoff ?? 0,
     }),
 
     createdAt:
@@ -391,6 +397,9 @@ export function getProfileErrorMessage(error) {
     case 'profile/identity-mismatch':
     case 'profile/invalid-permissions':
       return 'La información de tu cuenta no es válida. Comunícate con tu administrador.';
+
+    case 'profile/reauth-required':
+      return 'Tu sesión anterior ha finalizado. Inicia sesión nuevamente.';
 
     case 'profile/session-changed':
       return 'La sesión ha cambiado. Inicia sesión nuevamente.';

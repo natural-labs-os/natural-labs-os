@@ -67,10 +67,15 @@ service cloud.firestore {
       return get(userPath(request.auth.uid)).data;
     }
 
+    function freshSessionFor(profile) {
+      return request.auth.token.auth_time > profile.security.get('authTimeCutoff', 0);
+    }
+
     function hasActiveSession() {
       return hasCurrentProfile()
         && currentProfile().status == 'active'
         && currentProfile().security.mustChangePassword == false
+        && freshSessionFor(currentProfile())
         && request.auth.token.email == currentProfile().email;
     }
 
@@ -164,6 +169,7 @@ service cloud.firestore {
     function canCreateInvitationAs(actor, data) {
       return actor.status == 'active'
         && actor.security.mustChangePassword == false
+        && freshSessionFor(actor)
         && request.auth.token.email == actor.email
         && (
           (actor.role == 'owner'
@@ -756,6 +762,11 @@ service cloud.firestore {
     }
 
     // Individual administrative permissions: Owner only.
+    function securityOperationIdle(profile) {
+      return !('passwordResetOperation' in profile.security)
+        || !(profile.security.passwordResetOperation.state in ['pending', 'changing']);
+    }
+
     function canAssignStaffPermissions(uid) {
       let before = resource.data;
       let after = request.resource.data;
@@ -772,7 +783,8 @@ service cloud.firestore {
       let before = resource.data;
       let after = request.resource.data;
       let changed = after.diff(before).affectedKeys();
-      return hasPermission('collaborators.read')
+      return securityOperationIdle(before)
+        && hasPermission('collaborators.read')
         && hasPermission('collaborators.update')
         && uid != request.auth.uid
         && canManageCollaborator(before)
@@ -812,6 +824,7 @@ service cloud.firestore {
       let before = resource.data;
       let after = request.resource.data;
       return isAuthenticated() && uid != request.auth.uid
+        && securityOperationIdle(before)
         && after.diff(before).affectedKeys().hasOnly(['status'])
         && ((before.status == 'active' && after.status == 'inactive')
           || (before.status == 'inactive' && after.status == 'active'))
@@ -831,6 +844,7 @@ service cloud.firestore {
       let permission = after.status == 'active' ? 'collaborators.activate' : 'collaborators.deactivate';
       return actor.status == 'active'
         && actor.security.mustChangePassword == false
+        && freshSessionFor(actor)
         && request.auth.token.email == actor.email
         && ((actor.role == 'owner' && before.role in [
           'warehouse-manager', 'area-manager', 'operator', 'external-provider'])

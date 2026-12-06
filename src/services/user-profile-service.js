@@ -137,6 +137,7 @@ class UserProfileService {
   #fetchProfile(uid, email, version) {
     return new Promise((resolve, reject) => {
       let initial = true;
+      let snapshotVersion = 0;
       const current = () => version === this.#requestVersion &&
         authService.getCurrentUser()?.uid === uid;
       const settle = (error, profile) => {
@@ -164,7 +165,8 @@ class UserProfileService {
       this.#cancelInitial = () => settle(new Error('profile/session-changed'));
       try {
         const reference = doc(firebaseService.getFirestore(), USER_PROFILE_COLLECTION, uid);
-        this.#unsubscribeProfile = onSnapshot(reference, { includeMetadataChanges: true }, (snapshot) => {
+        this.#unsubscribeProfile = onSnapshot(reference, { includeMetadataChanges: true }, async (snapshot) => {
+          const sequence = ++snapshotVersion;
           if (!current()) return;
           // Never grant enterprise access from cached or uncommitted data.
           if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
@@ -178,6 +180,12 @@ class UserProfileService {
               throw new Error('profile/identity-mismatch');
             }
             if (profile.status !== USER_STATUS.ACTIVE) throw new Error('profile/inactive');
+            if (!profile.security.mustChangePassword && profile.security.authTimeCutoff > 0) {
+              const user = firebaseService.getAuth().currentUser;
+              const result = await user?.getIdTokenResult();
+              if (!current() || sequence !== snapshotVersion) return;
+              if (!result || Number(result.claims.auth_time) <= profile.security.authTimeCutoff) throw new Error('profile/reauth-required');
+            }
             const key = JSON.stringify(profile);
             if (this.#profileKey !== key || this.#state !== PROFILE_STATES.READY) {
               this.#profile = profile;
@@ -187,8 +195,8 @@ class UserProfileService {
               this.#notify();
             }
             settle(null, this.#profile);
-          } catch (error) { fail(error); }
-        }, fail);
+          } catch (error) { if (sequence === snapshotVersion) fail(error); }
+        }, error => { snapshotVersion++; fail(error); });
       } catch (error) {
         // Defer synchronous setup failures until pendingRequest is assigned.
         queueMicrotask(() => fail(error));

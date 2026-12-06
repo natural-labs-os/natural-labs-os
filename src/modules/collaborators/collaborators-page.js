@@ -1,7 +1,7 @@
 /**
  * Natural Labs OS — Collaborators directory
  */
-import { isResetPilotTarget, resetCollaboratorPassword } from '../../services/password-reset-service.js';
+import { canResetTarget, resetCollaboratorPassword } from '../../services/password-reset-service.js';
 import { collaboratorService } from '../../services/collaborator-service.js';
 import { invitationService } from '../../services/invitation-service.js';
 import { authorizationService } from '../../services/authorization-service.js';
@@ -393,7 +393,7 @@ export function mountCollaboratorsPage(page) {
   }
 
   async function resetPersonPassword(item) {
-    if (disposed || acting || loading || !isResetPilotTarget(item)) return;
+    if (disposed || acting || loading || !canResetTarget(item)) return;
     acting = true;
     error.textContent = '';
     let passwordInput = null, secretInput = null, temporaryPassword = '';
@@ -402,7 +402,7 @@ export function mountCollaboratorsPage(page) {
       modal = createModal({
         title: 'Restablecer contraseña',
         description: `${item.displayName} · ${item.employeeNumber ?? item.email}. ` +
-          'Prueba de desarrollo: la contraseña anterior se invalidará y el acceso empresarial quedará bloqueado hasta implementar el cambio obligatorio.',
+          'La contraseña anterior se invalidará y el colaborador deberá establecer una nueva antes de acceder al sistema.',
         variant: MODAL_VARIANTS.DANGER, confirmLabel: 'Continuar', cancelLabel: 'Cancelar',
       });
       if (await modal.open() !== 'confirmed' || disposed) return;
@@ -474,9 +474,9 @@ export function mountCollaboratorsPage(page) {
           'RECENT_LOGIN_REQUIRED': 'Confirma nuevamente tu identidad.',
           'UNAUTHENTICATED': 'Tu sesión no es válida. Inicia sesión nuevamente.',
           'FORBIDDEN': 'No tienes autorización para este restablecimiento.',
-          'NOT_FOUND': 'La prueba de restablecimiento no está habilitada en este entorno.',
-          'RESET_ALREADY_PENDING': 'El colaborador ya tiene un restablecimiento pendiente.',
-          'RESET_RECOVERY_REQUIRED': 'Operación incompleta. No repitas la solicitud; requiere revisión administrativa.',
+          'NOT_FOUND': 'El servicio de restablecimiento no está disponible.',
+          'RESET_ALREADY_PENDING': 'Hay una operación de seguridad en ejecución.',
+          'RESET_RECOVERY_REQUIRED': 'Operación incompleta. Actualiza el directorio y verifica el estado antes de solicitar otra contraseña.',
           'BACKEND_UNAVAILABLE': 'No se pudo confirmar el estado de la operación. Revisa el perfil antes de reintentar.',
           'reset/uncertain': 'No se pudo confirmar el resultado. Revisa el perfil antes de reintentar.',
           'reset/result-unavailable': 'La sesión cambió después de la solicitud. Revisa el estado del colaborador.',
@@ -540,7 +540,7 @@ export function mountCollaboratorsPage(page) {
           button.type = 'button'; button.addEventListener('click', () => void editPermissions(item));
           footer.append(button);
         }
-        if (isResetPilotTarget(item)) {
+        if (canResetTarget(item)) {
           const button = el('button', 'btn btn--secondary', 'Restablecer contraseña');
           button.type = 'button'; button.addEventListener('click', () => void resetPersonPassword(item));
           footer.append(button);

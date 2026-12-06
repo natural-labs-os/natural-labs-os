@@ -1,30 +1,27 @@
-/** Natural Labs OS — client for the restricted administrative reset pilot. */
+/** Natural Labs OS — client for the administrative password reset. */
 import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 import { firebaseService } from './firebase-service.js';
 import { authService } from './auth-service.js';
 import { authorizationService } from './authorization-service.js';
 
-const pilotUid = import.meta.env.VITE_PASSWORD_RESET_TEST_UID;
 const allowedCodes = new Set(['UNAUTHENTICATED', 'RECENT_LOGIN_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'INVALID_REQUEST', 'RESET_ALREADY_PENDING', 'RESET_RECOVERY_REQUIRED', 'BACKEND_UNAVAILABLE', 'METHOD_NOT_ALLOWED']);
 let busy = false;
 
-export function isResetPilotTarget(target) {
-  return import.meta.env.VITE_APP_ENV === 'development' &&
-    typeof pilotUid === 'string' && pilotUid.length > 0 &&
-    target?.uid === pilotUid && target.role === 'operator' &&
-    target.status === 'active' && target.security?.mustChangePassword === false &&
+export function canResetTarget(target) {
+  return target?.status === 'active' &&
+    !['pending', 'changing'].includes(target.security?.passwordResetOperation?.state) &&
     authorizationService.canResetPassword(target);
 }
 
 export async function resetCollaboratorPassword(target, currentPassword, expectedActorUid, isCurrent = () => true) {
   if (busy) throw new Error('reset/busy');
-  if (!isResetPilotTarget(target)) throw new Error('FORBIDDEN');
+  if (!canResetTarget(target)) throw new Error('FORBIDDEN');
   if (typeof currentPassword !== 'string' || !currentPassword.length) throw new Error('auth/missing-password');
   const auth = firebaseService.getAuth();
   const user = auth.currentUser;
   const assertCurrent = () => {
     if (!isCurrent() || !user?.email || auth.currentUser !== user || user.uid !== expectedActorUid ||
-        authorizationService.getCurrentProfile()?.uid !== expectedActorUid || !isResetPilotTarget(target)) {
+        authorizationService.getCurrentProfile()?.uid !== expectedActorUid || !canResetTarget(target)) {
       throw new Error('reset/session-changed');
     }
   };

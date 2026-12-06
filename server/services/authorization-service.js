@@ -57,6 +57,7 @@ export async function requireActor(req, services) {
   const actor = await readProfile(services.firestore, token.uid, 'ACTOR', services.transaction);
   if (actor.status !== USER_STATUS.ACTIVE) deny('ACTOR_INACTIVE');
   if (actor.security.mustChangePassword !== false) deny('ACTOR_PASSWORD_CHANGE_REQUIRED');
+  if (token.auth_time <= (actor.security.authTimeCutoff ?? 0)) unauthenticated();
   if (typeof token.email !== 'string' || actor.email !== token.email) deny('ACTOR_EMAIL_MISMATCH');
   await checkOrganization(services.firestore, actor, 'ACTOR', services.transaction);
   return actor;

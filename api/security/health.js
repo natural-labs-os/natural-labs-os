@@ -25,7 +25,7 @@ export default async function handler(req, res) {
     const snapshot = await firestore.collection('users').doc(token.uid).get();
     const profile = snapshot.data();
     if (!profile || profile.status !== 'active' || profile.role !== 'owner' ||
-        profile.security?.mustChangePassword !== false || typeof token.email !== 'string' ||
+        profile.security?.mustChangePassword !== false || token.auth_time <= (profile.security?.authTimeCutoff ?? 0) || typeof token.email !== 'string' ||
         profile.email !== token.email || profile.warehouseId !== null ||
         !Array.isArray(profile.areaIds) || profile.areaIds.length !== 0) {
       return res.status(403).json({ ok: false, code: 'FORBIDDEN' });
