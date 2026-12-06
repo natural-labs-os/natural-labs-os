@@ -85,26 +85,6 @@ class AuthService {
         '[Natural Labs OS] Authentication Service initialized.'
       );
 
-      if (
-        import.meta.env.VITE_APP_ENV === 'development' &&
-        new URLSearchParams(window.location.search).get('backend-health-test') === '1' &&
-        this.isAuthenticated()
-      ) {
-        void this.#runBackendHealthDiagnostic();
-      }
-
-      if (import.meta.env.VITE_APP_ENV === 'development' && this.isAuthenticated()) {
-        const targetUid = new URLSearchParams(window.location.search).get('backend-reset-test');
-        if (targetUid) void this.#runResetAuthorizationDiagnostic(targetUid);
-        const pilotUid = new URLSearchParams(window.location.search).get('backend-reset-pilot');
-        if (pilotUid) {
-          const url = new URL(window.location.href);
-          url.searchParams.delete('backend-reset-pilot');
-          window.history.replaceState(window.history.state, '', url);
-          void this.#runResetPilot(pilotUid);
-        }
-      }
-
       return this;
 
     } catch (error) {
@@ -244,93 +224,6 @@ class AuthService {
     }
 
     return token;
-  }
-
-  // Temporary Preview-only diagnostic. Remove after stage 015.11.1.3.
-  async #runBackendHealthDiagnostic() {
-    try {
-      const token = await this.getIdToken(true);
-      const response = await fetch('/api/security/health', {
-        method: 'GET',
-        cache: 'no-store',
-        credentials: 'same-origin',
-        redirect: 'error',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-      });
-
-      const result = await response.json();
-      const allowedCodes = [
-        'UNAUTHENTICATED',
-        'FORBIDDEN',
-        'BACKEND_UNAVAILABLE',
-        'METHOD_NOT_ALLOWED',
-      ];
-
-      console.info('[Natural Labs OS] Backend health HTTP:', response.status);
-      console.info('[Natural Labs OS] Backend health result:', {
-        ok: result.ok === true,
-        code: allowedCodes.includes(result.code) ? result.code : undefined,
-        authentication: result.authentication === true,
-        firestore: result.firestore === true,
-        authorized: result.authorized === true,
-      });
-    } catch {
-      console.error('[Natural Labs OS] Backend health diagnostic failed.');
-    }
-  }
-
-  // Temporary development-only diagnostic; never logs the ID token.
-  async #runResetAuthorizationDiagnostic(targetUid) {
-    try {
-      const token = await this.getIdToken(true);
-      const response = await fetch('/api/security/authorize-reset', {
-        method: 'POST',
-        cache: 'no-store',
-        credentials: 'same-origin',
-        redirect: 'error',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ targetUid }),
-      });
-      const result = await response.json();
-      console.info('[Natural Labs OS] Reset authorization HTTP:', response.status);
-      console.info('[Natural Labs OS] Reset authorization result:', {
-        ok: result.ok === true,
-        authorized: result.authorized === true,
-        code: ['UNAUTHENTICATED', 'FORBIDDEN', 'INVALID_REQUEST', 'NOT_FOUND', 'BACKEND_UNAVAILABLE'].includes(result.code) ? result.code : undefined,
-      });
-    } catch {
-      console.error('[Natural Labs OS] Reset authorization diagnostic failed.');
-    }
-  }
-
-  // Temporary pilot only. No credentials are printed or persisted by this code.
-  async #runResetPilot(targetUid) {
-    if (window.prompt('Prueba destructiva: solo una cuenta ficticia. Escribe RESTABLECER para confirmar.') !== 'RESTABLECER') return;
-    try {
-      const token = await this.getIdToken(true);
-      const response = await fetch('/api/security/reset-password', {
-        method: 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ targetUid }),
-      });
-      const result = await response.json();
-      console.info('[Natural Labs OS] Reset pilot HTTP:', response.status);
-      if (response.ok && result.ok === true && typeof result.temporaryPassword === 'string') {
-        window.prompt('Contraseña temporal: copia y guarda de forma segura antes de cerrar. No compartas capturas.', result.temporaryPassword);
-      } else {
-        const allowed = ['FORBIDDEN', 'UNAUTHENTICATED', 'RECENT_LOGIN_REQUIRED', 'NOT_FOUND', 'RESET_ALREADY_PENDING', 'RESET_RECOVERY_REQUIRED', 'INVALID_REQUEST', 'BACKEND_UNAVAILABLE'];
-        console.info('[Natural Labs OS] Reset pilot result:', allowed.includes(result.code) ? result.code : 'UNKNOWN');
-      }
-    } catch {
-      console.error('[Natural Labs OS] Reset pilot response unavailable; check profile before any retry.');
-    }
   }
 
   getSnapshot() {

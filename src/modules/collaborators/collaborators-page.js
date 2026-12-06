@@ -1,6 +1,7 @@
 /**
  * Natural Labs OS — Collaborators directory
  */
+import { isResetPilotTarget, resetCollaboratorPassword } from '../../services/password-reset-service.js';
 import { collaboratorService } from '../../services/collaborator-service.js';
 import { invitationService } from '../../services/invitation-service.js';
 import { authorizationService } from '../../services/authorization-service.js';
@@ -391,6 +392,107 @@ export function mountCollaboratorsPage(page) {
     }
   }
 
+  async function resetPersonPassword(item) {
+    if (disposed || acting || loading || !isResetPilotTarget(item)) return;
+    acting = true;
+    error.textContent = '';
+    let passwordInput = null, secretInput = null, temporaryPassword = '';
+    try {
+      collaboratorService.assertActor(actor);
+      modal = createModal({
+        title: 'Restablecer contraseña',
+        description: `${item.displayName} · ${item.employeeNumber ?? item.email}. ` +
+          'Prueba de desarrollo: la contraseña anterior se invalidará y el acceso empresarial quedará bloqueado hasta implementar el cambio obligatorio.',
+        variant: MODAL_VARIANTS.DANGER, confirmLabel: 'Continuar', cancelLabel: 'Cancelar',
+      });
+      if (await modal.open() !== 'confirmed' || disposed) return;
+      modal.destroy(); modal = null;
+      const content = el('div', 'form-field');
+      const label = el('label', 'form-field__label', 'Tu contraseña administrativa');
+      label.htmlFor = 'reset-admin-password';
+      passwordInput = el('input', 'form-input');
+      passwordInput.id = label.htmlFor;
+      passwordInput.type = 'password';
+      passwordInput.autocomplete = 'current-password';
+      passwordInput.required = true;
+      content.append(label, passwordInput, el('p', 'form-field__hint', 'Confirma tu propia identidad. Tu contraseña no se envía a la API administrativa.'));
+      modal = createModal({ title: 'Confirma tu identidad', content,
+        confirmLabel: 'Restablecer', cancelLabel: 'Cancelar', variant: MODAL_VARIANTS.CONFIRMATION });
+      const decision = await modal.open();
+      if (decision !== 'confirmed' || disposed) return;
+      collaboratorService.assertActor(actor);
+      if (!passwordInput.value) throw new Error('auth/missing-password');
+      const pending = resetCollaboratorPassword(item, passwordInput.value, actor.uid, () => !disposed);
+      passwordInput.value = '';
+      modal.destroy(); modal = null;
+      feedback.textContent = 'Restableciendo contraseña…';
+      temporaryPassword = await pending;
+      if (disposed) return;
+      const result = el('div', 'form-field');
+      const secretLabel = el('label', 'form-field__label', 'Contraseña temporal');
+      secretLabel.htmlFor = 'reset-temporary-password';
+      secretInput = el('input', 'form-input');
+      secretInput.id = secretLabel.htmlFor;
+      secretInput.type = 'text';
+      secretInput.readOnly = true;
+      secretInput.autocomplete = 'off';
+      secretInput.spellcheck = false;
+      secretInput.value = temporaryPassword;
+      temporaryPassword = '';
+      const copy = el('button', 'btn btn--secondary', 'Copiar contraseña');
+      copy.type = 'button';
+      const copyStatus = el('p', 'form-field__hint', 'Guárdala de forma segura antes de cerrar. No podrás recuperarla desde el sistema.');
+      copyStatus.setAttribute('role', 'status');
+      copy.addEventListener('click', async () => {
+        if (disposed || !secretInput.value) return;
+        try {
+          await navigator.clipboard.writeText(secretInput.value);
+          copyStatus.textContent = 'Contraseña copiada. Elimina el contenido del portapapeles después de entregarla.';
+        } catch {
+          secretInput.select();
+          copyStatus.textContent = 'No se pudo copiar automáticamente. Copia el texto seleccionado manualmente.';
+        }
+      });
+      result.append(secretLabel, secretInput, copy, copyStatus);
+      modal = createModal({ title: 'Contraseña restablecida', content: result,
+        variant: MODAL_VARIANTS.SUCCESS, confirmLabel: 'Finalizar', dismissible: false });
+      await modal.open();
+      secretInput.value = '';
+      modal.destroy(); modal = null;
+      if (!disposed) {
+        await load();
+        if (!failed) feedback.textContent = 'Contraseña restablecida. Cambio obligatorio pendiente.';
+      }
+    } catch (err) {
+      if (!disposed) {
+        error.textContent = ({
+          'auth/missing-password': 'Introduce tu contraseña administrativa.',
+          'auth/invalid-credential': 'No se pudo confirmar tu contraseña.',
+          'auth/wrong-password': 'No se pudo confirmar tu contraseña.',
+          'auth/invalid-login-credentials': 'No se pudo confirmar tu contraseña.',
+          'auth/too-many-requests': 'Demasiados intentos. Intenta más tarde.',
+          'RECENT_LOGIN_REQUIRED': 'Confirma nuevamente tu identidad.',
+          'UNAUTHENTICATED': 'Tu sesión no es válida. Inicia sesión nuevamente.',
+          'FORBIDDEN': 'No tienes autorización para este restablecimiento.',
+          'NOT_FOUND': 'La prueba de restablecimiento no está habilitada en este entorno.',
+          'RESET_ALREADY_PENDING': 'El colaborador ya tiene un restablecimiento pendiente.',
+          'RESET_RECOVERY_REQUIRED': 'Operación incompleta. No repitas la solicitud; requiere revisión administrativa.',
+          'BACKEND_UNAVAILABLE': 'No se pudo confirmar el estado de la operación. Revisa el perfil antes de reintentar.',
+          'reset/uncertain': 'No se pudo confirmar el resultado. Revisa el perfil antes de reintentar.',
+          'reset/result-unavailable': 'La sesión cambió después de la solicitud. Revisa el estado del colaborador.',
+          'reset/session-changed': 'La sesión cambió. Actualiza el directorio.',
+          'reset/busy': 'Ya existe una operación en curso.',
+        })[err?.code ?? err?.message] ?? 'No se pudo completar el restablecimiento. Revisa el estado del colaborador antes de repetirlo.';
+        feedback.textContent = '';
+      }
+    } finally {
+      if (passwordInput) passwordInput.value = '';
+      if (secretInput) secretInput.value = '';
+      temporaryPassword = '';
+      modal?.destroy(); modal = null; acting = false;
+    }
+  }
+
   function render() {
     results.replaceChildren();
     renderSummary();
@@ -437,6 +539,14 @@ export function mountCollaboratorsPage(page) {
           const button = el('button', 'btn btn--secondary', 'Administrar permisos');
           button.type = 'button'; button.addEventListener('click', () => void editPermissions(item));
           footer.append(button);
+        }
+        if (isResetPilotTarget(item)) {
+          const button = el('button', 'btn btn--secondary', 'Restablecer contraseña');
+          button.type = 'button'; button.addEventListener('click', () => void resetPersonPassword(item));
+          footer.append(button);
+        }
+        if (item.security?.mustChangePassword === true) {
+          body.append(el('p', 'form-field__hint', 'Cambio obligatorio de contraseña pendiente.'));
         }
         if (authorizationService.canActivateCollaborator(item) || authorizationService.canDeactivateCollaborator(item)) {
           const activate = item.status === 'inactive';
