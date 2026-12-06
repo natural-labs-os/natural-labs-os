@@ -1,7 +1,7 @@
 /** Natural Labs OS — client for the administrative password reset. */
-import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { initializeAuth, inMemoryPersistence, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { firebaseService } from './firebase-service.js';
-import { authService } from './auth-service.js';
 import { authorizationService } from './authorization-service.js';
 
 const allowedCodes = new Set(['UNAUTHENTICATED', 'RECENT_LOGIN_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'INVALID_REQUEST', 'RESET_ALREADY_PENDING', 'RESET_RECOVERY_REQUIRED', 'BACKEND_UNAVAILABLE', 'METHOD_NOT_ALLOWED']);
@@ -40,22 +40,38 @@ export async function resetCollaboratorPassword(target, currentPassword, expecte
   busy = true;
   try {
     assertCurrent();
+    // Verify the same administrator in an isolated, non-persistent Auth instance.
+    // Reauthenticating the primary Auth changes its token and can restart the
+    // enterprise Firestore listener while the directory operation is in progress.
+    let proofApp = null;
+    let proofAuth = null;
+    let token;
     try {
-      await reauthenticateWithCredential(
-        user,
-        EmailAuthProvider.credential(user.email, currentPassword)
+      proofApp = initializeApp(
+        firebaseService.getApp().options,
+        `nlos-admin-proof-${crypto.randomUUID()}`
       );
-    } catch (error) {
-      // Only known error codes are handled; never log credentials or SDK payloads.
-      if (isResetCredentialError(error)) {
-        throw new Error('reset/invalid-admin-password');
+      proofAuth = initializeAuth(proofApp, { persistence: inMemoryPersistence });
+      const credential = await signInWithEmailAndPassword(proofAuth, user.email, currentPassword);
+      currentPassword = '';
+      assertCurrent();
+      if (credential.user.uid !== expectedActorUid || credential.user.email !== user.email) {
+        throw new Error('auth/user-mismatch');
       }
+      token = await credential.user.getIdToken();
+      assertCurrent();
+    } catch (error) {
+      if (isResetCredentialError(error)) throw new Error('reset/invalid-admin-password');
       throw error;
     } finally {
       currentPassword = '';
+      if (proofAuth) {
+        try { await signOut(proofAuth); } catch { /* local in-memory session only */ }
+      }
+      if (proofApp) {
+        try { await deleteApp(proofApp); } catch { /* do not mask original result */ }
+      }
     }
-    assertCurrent();
-    const token = await authService.getIdToken(true);
     assertCurrent();
     let response, result;
     try {

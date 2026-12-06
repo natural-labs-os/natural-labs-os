@@ -136,6 +136,7 @@ let navigationVersion = 0;
 let previousSessionState = null;
 let previousUid = null;
 let previousProfile = null;
+let interruptedRouteUid = null;
 let inactiveNotice = null;
 let endingInactiveSession = false;
 
@@ -658,6 +659,19 @@ function registerSessionObserver() {
     const stateChanged = previousSessionState !== session.state;
     const identityChanged = previousUid !== currentUid;
     const oldProfile = previousProfile;
+    const authenticatedUid = authService.getCurrentUser()?.uid ?? null;
+    // Keep the URL (not the mounted sensitive content) during a transient outage.
+    // Never resume a route for a different user or after a security restriction.
+    if (session.state === SESSION_STATES.ERROR &&
+        session.error?.code === 'unavailable' &&
+        previousSessionState === SESSION_STATES.READY &&
+        previousUid === authenticatedUid && authenticatedUid) {
+      interruptedRouteUid = authenticatedUid;
+    } else if (!authenticatedUid || interruptedRouteUid !== authenticatedUid ||
+        (session.state === SESSION_STATES.ERROR && session.error?.code !== 'unavailable') ||
+        session.state === SESSION_STATES.PASSWORD_CHANGE_REQUIRED) {
+      interruptedRouteUid = null;
+    }
     previousProfile = session.profile;
     if (!stateChanged && !identityChanged) {
       if (session.authorized) {
@@ -682,7 +696,14 @@ function registerSessionObserver() {
     applySessionState(session, { pendingNavigation: canNavigate });
     if (routerInitialized && !canNavigate) router.suspend();
     if (routerInitialized && canNavigate) {
-      void navigateSafely(session.authorized ? '/home' : '/');
+      const resume = session.authorized && interruptedRouteUid === currentUid;
+      interruptedRouteUid = null;
+      if (resume) {
+        // Resolve the existing URL through the guards; never reuse stale content.
+        void refreshAuthorizedRoute();
+      } else {
+        void navigateSafely(session.authorized ? '/home' : '/');
+      }
     }
     endInactiveSession();
   });
