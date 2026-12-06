@@ -1,7 +1,7 @@
 /**
  * Natural Labs OS — Collaborators directory
  */
-import { canResetTarget, resetCollaboratorPassword } from '../../services/password-reset-service.js';
+import { canResetTarget, isResetCredentialError, resetCollaboratorPassword } from '../../services/password-reset-service.js';
 import { collaboratorService } from '../../services/collaborator-service.js';
 import { invitationService } from '../../services/invitation-service.js';
 import { authorizationService } from '../../services/authorization-service.js';
@@ -325,7 +325,7 @@ export function mountCollaboratorsPage(page) {
         sync();
       });
       content.append(count, toggle, choices,
-        el('p', 'form-field__hint', 'El permiso de restablecimiento estará disponible cuando su módulo se habilite. Los cambios se aplican al acceso empresarial, no a las credenciales.'));
+        el('p', 'form-field__hint', 'El permiso de restablecimiento permite gestionar contraseñas dentro del alcance autorizado. Los cambios de permisos no modifican las credenciales.'));
       sync();
       modal = createModal({
         title: 'Administrar permisos',
@@ -407,26 +407,69 @@ export function mountCollaboratorsPage(page) {
       });
       if (await modal.open() !== 'confirmed' || disposed) return;
       modal.destroy(); modal = null;
-      const content = el('div', 'form-field');
-      const label = el('label', 'form-field__label', 'Tu contraseña administrativa');
-      label.htmlFor = 'reset-admin-password';
-      passwordInput = el('input', 'form-input');
-      passwordInput.id = label.htmlFor;
-      passwordInput.type = 'password';
-      passwordInput.autocomplete = 'current-password';
-      passwordInput.required = true;
-      content.append(label, passwordInput, el('p', 'form-field__hint', 'Confirma tu propia identidad. Tu contraseña no se envía a la API administrativa.'));
-      modal = createModal({ title: 'Confirma tu identidad', content,
-        confirmLabel: 'Restablecer', cancelLabel: 'Cancelar', variant: MODAL_VARIANTS.CONFIRMATION });
-      const decision = await modal.open();
-      if (decision !== 'confirmed' || disposed) return;
-      collaboratorService.assertActor(actor);
-      if (!passwordInput.value) throw new Error('auth/missing-password');
-      const pending = resetCollaboratorPassword(item, passwordInput.value, actor.uid, () => !disposed);
-      passwordInput.value = '';
-      modal.destroy(); modal = null;
-      feedback.textContent = 'Restableciendo contraseña…';
-      temporaryPassword = await pending;
+      let retryMessage = '';
+      while (!disposed) {
+        collaboratorService.assertActor(actor);
+        if (!canResetTarget(item)) throw new Error('FORBIDDEN');
+
+        const content = el('div', 'form');
+        const account = el('p', 'form-field__hint',
+          `Confirma la cuenta ${actor.displayName} · ${actor.employeeNumber ?? actor.email}.`);
+        const field = el('div', 'form-field');
+        const label = el('label', 'form-field__label', 'Tu contraseña administrativa');
+        label.htmlFor = 'reset-admin-password';
+        passwordInput = el('input', 'form-input');
+        passwordInput.id = label.htmlFor;
+        passwordInput.type = 'password';
+        passwordInput.autocomplete = 'current-password';
+        passwordInput.required = true;
+        const toggle = el('button', 'btn btn--ghost', 'Mostrar contraseña');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-pressed', 'false');
+        toggle.addEventListener('click', () => {
+          const show = passwordInput.type === 'password';
+          passwordInput.type = show ? 'text' : 'password';
+          toggle.textContent = show ? 'Ocultar contraseña' : 'Mostrar contraseña';
+          toggle.setAttribute('aria-pressed', String(show));
+        });
+        field.append(label, passwordInput, toggle);
+        content.append(account, field, el('p', 'form-field__hint',
+          'Introduce tu propia contraseña, no la del colaborador. Tu contraseña no se envía a la API administrativa.'));
+        if (retryMessage) {
+          const message = el('p', 'form-field__error', retryMessage);
+          message.setAttribute('role', 'alert');
+          content.append(message);
+        }
+        modal = createModal({ title: 'Confirma tu identidad', content,
+          confirmLabel: 'Restablecer', cancelLabel: 'Cancelar', variant: MODAL_VARIANTS.CONFIRMATION });
+        const decision = await modal.open();
+        if (decision !== 'confirmed' || disposed) return;
+        collaboratorService.assertActor(actor);
+        if (!passwordInput.value) {
+          retryMessage = 'Introduce tu contraseña administrativa.';
+          modal.destroy(); modal = null;
+          continue;
+        }
+        // Capture the value before cleaning the form. Do not trim passwords.
+        let enteredPassword = passwordInput.value;
+        passwordInput.value = '';
+        modal.destroy(); modal = null;
+        feedback.textContent = 'Confirmando identidad y restableciendo contraseña…';
+        try {
+          const pending = resetCollaboratorPassword(item, enteredPassword, actor.uid, () => !disposed);
+          enteredPassword = '';
+          temporaryPassword = await pending;
+          break;
+        } catch (err) {
+          if (disposed) return;
+          if (!isResetCredentialError(err)) throw err;
+          // Retry only after a confirmed credential rejection, before the API call.
+          retryMessage = 'Firebase no pudo confirmar tu contraseña. Verifica la cuenta y vuelve a introducirla.';
+          feedback.textContent = '';
+        } finally {
+          enteredPassword = '';
+        }
+      }
       if (disposed) return;
       const result = el('div', 'form-field');
       const secretLabel = el('label', 'form-field__label', 'Contraseña temporal');
@@ -467,6 +510,10 @@ export function mountCollaboratorsPage(page) {
       if (!disposed) {
         error.textContent = ({
           'auth/missing-password': 'Introduce tu contraseña administrativa.',
+          'reset/invalid-admin-password': 'Firebase no pudo confirmar tu contraseña administrativa.',
+          'auth/network-request-failed': 'No se pudo conectar con Firebase. Comprueba tu conexión.',
+          'auth/user-disabled': 'Tu cuenta de autenticación está deshabilitada.',
+          'auth/user-mismatch': 'La cuenta autenticada no coincide con la cuenta administrativa.',
           'auth/invalid-credential': 'No se pudo confirmar tu contraseña.',
           'auth/wrong-password': 'No se pudo confirmar tu contraseña.',
           'auth/invalid-login-credentials': 'No se pudo confirmar tu contraseña.',

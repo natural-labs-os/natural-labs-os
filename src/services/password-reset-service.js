@@ -7,6 +7,18 @@ import { authorizationService } from './authorization-service.js';
 const allowedCodes = new Set(['UNAUTHENTICATED', 'RECENT_LOGIN_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'INVALID_REQUEST', 'RESET_ALREADY_PENDING', 'RESET_RECOVERY_REQUIRED', 'BACKEND_UNAVAILABLE', 'METHOD_NOT_ALLOWED']);
 let busy = false;
 
+const credentialErrorCodes = new Set([
+  'auth/invalid-credential',
+  'auth/wrong-password',
+  'auth/invalid-login-credentials',
+  'auth/invalid-password',
+]);
+
+export function isResetCredentialError(error) {
+  return credentialErrorCodes.has(error?.code ?? error?.message) ||
+    error?.message === 'reset/invalid-admin-password';
+}
+
 export function canResetTarget(target) {
   return target?.status === 'active' &&
     !['pending', 'changing'].includes(target.security?.passwordResetOperation?.state) &&
@@ -28,8 +40,20 @@ export async function resetCollaboratorPassword(target, currentPassword, expecte
   busy = true;
   try {
     assertCurrent();
-    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword));
-    currentPassword = '';
+    try {
+      await reauthenticateWithCredential(
+        user,
+        EmailAuthProvider.credential(user.email, currentPassword)
+      );
+    } catch (error) {
+      // Only known error codes are handled; never log credentials or SDK payloads.
+      if (isResetCredentialError(error)) {
+        throw new Error('reset/invalid-admin-password');
+      }
+      throw error;
+    } finally {
+      currentPassword = '';
+    }
     assertCurrent();
     const token = await authService.getIdToken(true);
     assertCurrent();
