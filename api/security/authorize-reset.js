@@ -16,7 +16,12 @@ export default async function handler(req, res) {
     await requirePasswordResetAuthorization(req, body.targetUid);
     return res.status(200).json({ ok: true, authorized: true });
   } catch (error) {
-    if (error instanceof AuthorizationError) return res.status(error.status).json({ ok: false, code: error.code });
+    if (error instanceof AuthorizationError) {
+      if (process.env.VITE_APP_ENV === 'development' && error.status === 403) {
+        console.warn('[Natural Labs OS] Reset authorization denied:', error.diagnosticReason ?? 'UNKNOWN');
+      }
+      return res.status(error.status).json({ ok: false, code: error.code });
+    }
     console.error('[Natural Labs OS] Authorization diagnostic failed');
     return res.status(503).json({ ok: false, code: 'BACKEND_UNAVAILABLE' });
   }
