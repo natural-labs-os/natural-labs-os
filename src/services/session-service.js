@@ -59,6 +59,7 @@ class SessionService {
   #pendingPromise = null;
 
   #unsubscribeAuth = null;
+  #unsubscribeProfile = null;
 
   #listeners = new Set();
 
@@ -99,6 +100,23 @@ class SessionService {
 
       this.#initialized = true;
 
+      this.#unsubscribeProfile = userProfileService.subscribe((snapshot) => {
+        const uid = authService.getCurrentUser()?.uid;
+        if (!uid || uid !== this.#currentUid || this.#pendingPromise) return;
+        if (snapshot.ready && snapshot.profile?.uid === uid) {
+          this.#profile = snapshot.profile;
+          this.#error = null;
+          this.#state = snapshot.profile.security.mustChangePassword
+            ? SESSION_STATES.PASSWORD_CHANGE_REQUIRED : SESSION_STATES.READY;
+          this.#notify();
+        } else if (snapshot.error) {
+          this.#profile = null;
+          this.#error = snapshot.error;
+          this.#state = SESSION_STATES.ERROR;
+          this.#notify();
+        }
+      });
+
       this.#unsubscribeAuth =
         authService.subscribe(
           () => {
@@ -135,6 +153,8 @@ class SessionService {
       this.#initialized = false;
 
       this.#unsubscribeAuth?.();
+      this.#unsubscribeProfile?.();
+      this.#unsubscribeProfile = null;
 
       this.#unsubscribeAuth = null;
 
@@ -328,7 +348,7 @@ class SessionService {
 
       this.#profile = null;
 
-      this.#error = error;
+      this.#error = userProfileService.getSnapshot().error ?? error;
 
       this.#state =
         SESSION_STATES.ERROR;
@@ -599,6 +619,8 @@ class SessionService {
     // Remove authentication subscription.
 
     this.#unsubscribeAuth?.();
+    this.#unsubscribeProfile?.();
+    this.#unsubscribeProfile = null;
 
     this.#unsubscribeAuth = null;
 
@@ -621,7 +643,7 @@ class SessionService {
 
     // Remove enterprise profile information.
 
-    userProfileService.clear();
+    userProfileService.destroy();
 
     // Remove session subscribers.
 

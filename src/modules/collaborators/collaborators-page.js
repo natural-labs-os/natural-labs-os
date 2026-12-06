@@ -324,7 +324,7 @@ export function mountCollaboratorsPage(page) {
         sync();
       });
       content.append(count, toggle, choices,
-        el('p', 'form-field__hint', 'Los permisos de activación, desactivación y restablecimiento estarán disponibles cuando sus módulos se habiliten. Los cambios se aplican al acceso empresarial, no a las credenciales.'));
+        el('p', 'form-field__hint', 'El permiso de restablecimiento estará disponible cuando su módulo se habilite. Los cambios se aplican al acceso empresarial, no a las credenciales.'));
       sync();
       modal = createModal({
         title: 'Administrar permisos',
@@ -347,6 +347,45 @@ export function mountCollaboratorsPage(page) {
         'collaborator/unauthorized': 'No tienes autorización para modificar estos permisos.',
         'permission-denied': 'No tienes autorización para modificar estos permisos.',
       })[err?.code ?? err?.message] ?? 'No se pudieron actualizar los permisos.';
+    } finally {
+      modal?.destroy(); modal = null; acting = false;
+    }
+  }
+
+  async function changeStatus(item) {
+    const activate = item.status === 'inactive';
+    const allowed = activate ? authorizationService.canActivateCollaborator(item) :
+      authorizationService.canDeactivateCollaborator(item);
+    if (disposed || acting || loading || !allowed) return;
+    acting = true;
+    error.textContent = '';
+    try {
+      collaboratorService.assertActor(actor);
+      const action = activate ? 'Activar' : 'Desactivar';
+      const manager = item.role === 'warehouse-manager';
+      modal = createModal({
+        title: `${action} colaborador`,
+        description: `${item.displayName} · ${item.employeeNumber ?? item.email}. ` +
+          (activate ? 'Recuperará el acceso empresarial según sus permisos.' :
+            'Perderá el acceso empresarial. Su identidad y asignaciones se conservarán.') +
+          (manager ? (activate ? ' Su bodega debe estar activa y disponible.' :
+            ' Se liberará la responsabilidad de su bodega.') : ''),
+        variant: activate ? MODAL_VARIANTS.CONFIRMATION : MODAL_VARIANTS.DANGER,
+        confirmLabel: action, cancelLabel: 'Cancelar',
+      });
+      if (await modal.open() !== 'confirmed' || disposed) return;
+      await collaboratorService.updateStatus(item.uid, item.status, item.role, item.warehouseId);
+      if (!disposed) {
+        await load();
+        if (!failed) feedback.textContent = activate ? 'Colaborador activado.' : 'Colaborador desactivado.';
+      }
+    } catch (err) {
+      if (!disposed) error.textContent = ({
+        'collaborator/stale': 'La información cambió. Actualiza el directorio.',
+        'collaborator/warehouse-occupied': 'La bodega está ocupada o inactiva. No se puede reactivar al encargado.',
+        'collaborator/unauthorized': 'No tienes autorización para cambiar este estado.',
+        'permission-denied': 'No se autorizó el cambio. Comprueba permisos y asignaciones vigentes.',
+      })[err?.code ?? err?.message] ?? 'No se pudo cambiar el estado del colaborador.';
     } finally {
       modal?.destroy(); modal = null; acting = false;
     }
@@ -397,6 +436,13 @@ export function mountCollaboratorsPage(page) {
         if (canManagePermissions(item)) {
           const button = el('button', 'btn btn--secondary', 'Administrar permisos');
           button.type = 'button'; button.addEventListener('click', () => void editPermissions(item));
+          footer.append(button);
+        }
+        if (authorizationService.canActivateCollaborator(item) || authorizationService.canDeactivateCollaborator(item)) {
+          const activate = item.status === 'inactive';
+          const button = el('button', activate ? 'btn btn--secondary' : 'btn btn--danger',
+            activate ? 'Activar colaborador' : 'Desactivar colaborador');
+          button.type = 'button'; button.addEventListener('click', () => void changeStatus(item));
           footer.append(button);
         }
         if (footer.childElementCount) card.append(footer);

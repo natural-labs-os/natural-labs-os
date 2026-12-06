@@ -8,7 +8,7 @@
 
 import {
   doc,
-  getDocFromServer,
+  onSnapshot,
 } from 'firebase/firestore';
 
 import {
@@ -48,6 +48,9 @@ class UserProfileService {
   #requestVersion = 0;
 
   #unsubscribeAuth = null;
+  #unsubscribeProfile = null;
+  #cancelInitial = null;
+  #profileKey = null;
 
   // ------------------------------------------------
   // Initialization
@@ -103,6 +106,8 @@ class UserProfileService {
       return this.#pendingRequest;
     }
 
+    this.#stopProfileListener();
+
     const version =
       ++this.#requestVersion;
 
@@ -129,101 +134,74 @@ class UserProfileService {
   // Fetch Firestore document
   // ------------------------------------------------
 
-  async #fetchProfile(uid, email, version) {
-    try {
-      const firestore =
-        firebaseService.getFirestore();
-
-      const reference = doc(
-        firestore,
-        USER_PROFILE_COLLECTION,
-        uid
-      );
-
-      const snapshot =
-        await getDocFromServer(reference);
-
-      this.#assertSession(uid, version);
-
-      if (!snapshot.exists()) {
-        throw new Error(
-          'profile/not-found'
-        );
-      }
-
-      const profile = normalizeUserProfile(
-        uid,
-        snapshot.data()
-      );
-
-      if (
-        profile.email !==
-        email?.trim().toLowerCase()
-      ) {
-        throw new Error(
-          'profile/identity-mismatch'
-        );
-      }
-
-      if (
-        profile.status !== USER_STATUS.ACTIVE
-      ) {
-        throw new Error(
-          'profile/inactive'
-        );
-      }
-
-      this.#assertSession(uid, version);
-
-      this.#profile = profile;
-
-      this.#state = PROFILE_STATES.READY;
-
-      this.#error = null;
-
-      this.#notify();
-
-      return profile;
-
-    } catch (error) {
-      if (
-        version !== this.#requestVersion ||
-        authService.getCurrentUser()?.uid !== uid
-      ) {
-        throw new Error(
-          'profile/session-changed'
-        );
-      }
-
-      this.#profile = null;
-
-      const code =
-        error?.code ||
-        error?.message;
-
-      this.#state =
-        this.#resolveErrorState(code);
-
-      this.#error = Object.freeze({
-        code,
-
-        message:
-          getProfileErrorMessage(error),
-      });
-
-      this.#notify();
-
-      throw error;
-
-    } finally {
-      if (
-        version === this.#requestVersion
-      ) {
+  #fetchProfile(uid, email, version) {
+    return new Promise((resolve, reject) => {
+      let initial = true;
+      const current = () => version === this.#requestVersion &&
+        authService.getCurrentUser()?.uid === uid;
+      const settle = (error, profile) => {
+        if (!initial) return;
+        initial = false;
+        clearTimeout(timeout);
+        this.#cancelInitial = null;
         this.#pendingRequest = null;
-
         this.#pendingUid = null;
+        if (error) reject(error);
+        else resolve(profile);
+      };
+      const fail = (error) => {
+        if (!current()) return;
+        const code = error?.code || error?.message;
+        const changed = this.#profile !== null || this.#error?.code !== code;
+        this.#profile = null;
+        this.#profileKey = null;
+        this.#state = this.#resolveErrorState(code);
+        this.#error = Object.freeze({ code, message: getProfileErrorMessage(error) });
+        if (changed) this.#notify();
+        settle(error);
+      };
+      const timeout = setTimeout(() => fail(new Error('unavailable')), 12000);
+      this.#cancelInitial = () => settle(new Error('profile/session-changed'));
+      try {
+        const reference = doc(firebaseService.getFirestore(), USER_PROFILE_COLLECTION, uid);
+        this.#unsubscribeProfile = onSnapshot(reference, { includeMetadataChanges: true }, (snapshot) => {
+          if (!current()) return;
+          // Never grant enterprise access from cached or uncommitted data.
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+            if (!initial) fail(new Error('unavailable'));
+            return;
+          }
+          try {
+            if (!snapshot.exists()) throw new Error('profile/not-found');
+            const profile = normalizeUserProfile(uid, snapshot.data());
+            if (profile.email !== email?.trim().toLowerCase()) {
+              throw new Error('profile/identity-mismatch');
+            }
+            if (profile.status !== USER_STATUS.ACTIVE) throw new Error('profile/inactive');
+            const key = JSON.stringify(profile);
+            if (this.#profileKey !== key || this.#state !== PROFILE_STATES.READY) {
+              this.#profile = profile;
+              this.#profileKey = key;
+              this.#state = PROFILE_STATES.READY;
+              this.#error = null;
+              this.#notify();
+            }
+            settle(null, this.#profile);
+          } catch (error) { fail(error); }
+        }, fail);
+      } catch (error) {
+        // Defer synchronous setup failures until pendingRequest is assigned.
+        queueMicrotask(() => fail(error));
       }
-    }
+    });
+  }
+
+  #stopProfileListener() {
+    this.#unsubscribeProfile?.();
+    this.#unsubscribeProfile = null;
+    this.#cancelInitial?.();
+    this.#cancelInitial = null;
+    this.#profileKey = null;
   }
 
   // ------------------------------------------------
@@ -390,6 +368,7 @@ class UserProfileService {
 
   clear() {
     this.#requestVersion += 1;
+    this.#stopProfileListener();
 
     this.#profile = null;
 

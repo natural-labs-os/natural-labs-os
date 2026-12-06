@@ -124,6 +124,40 @@ class CollaboratorService {
     });
   }
 
+  async updateStatus(uid, expectedStatus, expectedRole, expectedWarehouseId) {
+    const actor = this.requireReader();
+    const db = firebaseService.getFirestore();
+    const ref = doc(db, 'users', uid);
+    if (!['active', 'inactive'].includes(expectedStatus)) throw new Error('collaborator/stale');
+    const next = expectedStatus === 'active' ? 'inactive' : 'active';
+    await runTransaction(db, async transaction => {
+      const snapshot = await transaction.get(ref);
+      this.assertActor(actor);
+      if (!snapshot.exists()) throw new Error('collaborator/not-found');
+      const current = normalizeUserProfile(uid, snapshot.data());
+      if (current.status !== expectedStatus || current.role !== expectedRole ||
+          current.warehouseId !== expectedWarehouseId) throw new Error('collaborator/stale');
+      const allowed = next === 'active' ? authorizationService.canActivateCollaborator(current) :
+        authorizationService.canDeactivateCollaborator(current);
+      if (!allowed) throw new Error('collaborator/unauthorized');
+      let warehouseRef = null;
+      if (current.role === ROLES.WAREHOUSE_MANAGER) {
+        warehouseRef = doc(db, 'warehouses', current.warehouseId);
+        const warehouse = await transaction.get(warehouseRef);
+        if (!warehouse.exists()) throw new Error('collaborator/stale');
+        if (next === 'active' && (warehouse.data().status !== 'active' ||
+            warehouse.data().managerUid !== null)) throw new Error('collaborator/warehouse-occupied');
+        if (next === 'inactive' && warehouse.data().managerUid !== uid) throw new Error('collaborator/stale');
+      }
+      this.assertActor(actor);
+      transaction.update(ref, { status: next });
+      if (warehouseRef) transaction.update(warehouseRef, {
+        managerUid: next === 'active' ? uid : null,
+        updatedAt: serverTimestamp(), updatedBy: actor.uid,
+      });
+    });
+  }
+
   async listOrganization() {
     const actor = this.requireReader();
     const db = firebaseService.getFirestore();

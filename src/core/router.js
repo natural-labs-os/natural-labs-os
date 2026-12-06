@@ -157,6 +157,15 @@ class Router {
     return this.#resolve();
   }
 
+  /** Disposes sensitive page content without removing router listeners. */
+  suspend() {
+    if (!this.#initialized) return;
+    this.#navigationId++;
+    this.#disposePage();
+    this.#currentRoute = null;
+    this.#outlet.replaceChildren();
+  }
+
   /**
    * Stops the router and removes listeners.
    */

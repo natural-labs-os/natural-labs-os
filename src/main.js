@@ -133,6 +133,9 @@ let navigationVersion = 0;
 
 let previousSessionState = null;
 let previousUid = null;
+let previousProfile = null;
+let inactiveNotice = null;
+let endingInactiveSession = false;
 
 let disposed = false;
 
@@ -178,6 +181,7 @@ async function bootstrap() {
 
     previousUid =
       initialSession.profile?.uid ?? null;
+    previousProfile = initialSession.profile;
 
     applySessionState(initialSession, {
       pendingNavigation: true,
@@ -302,6 +306,12 @@ function prepareLayouts() {
 
   renderRestrictedPanel();
   renderRestrictedLogout();
+  inactiveNotice = document.createElement('p');
+  inactiveNotice.className = 'form-field__error';
+  inactiveNotice.setAttribute('role', 'status');
+  inactiveNotice.textContent = 'Tu cuenta ha sido desactivada. Comunícate con tu administrador.';
+  authOutletAnchor.before(inactiveNotice);
+  setElementHidden(inactiveNotice, true);
 }
 
 // --------------------------------------------------
@@ -617,57 +627,75 @@ function updateRestrictedMessage(session) {
 // Session lifecycle observer
 // --------------------------------------------------
 
+function endInactiveSession() {
+  const session = sessionService.getSnapshot();
+  if (disposed || endingInactiveSession || !session.authenticated ||
+      session.error?.code !== 'profile/inactive' || authService.getSnapshot().busy) return;
+  endingInactiveSession = true;
+  setElementHidden(inactiveNotice, false);
+  // Leave the restricted panel available if local sign-out fails.
+  void authService.signOut().catch(() => {
+    if (!disposed) showSessionError('No se pudo cerrar la sesión. Inténtalo nuevamente.');
+  }).finally(() => { endingInactiveSession = false; });
+}
+
+function scopeKey(profile) {
+  return JSON.stringify([profile?.role, profile?.warehouseId,
+    [...(profile?.areaIds ?? [])].sort(), [...(profile?.permissions ?? [])].sort()]);
+}
+
 function registerSessionObserver() {
-  unsubscribeSession =
-    sessionService.subscribe((session) => {
-      if (disposed) {
-        return;
-      }
-
-      const currentUid =
-        session.profile?.uid ?? null;
-
-      const stateChanged =
-        previousSessionState !== session.state;
-
-      const identityChanged =
-        previousUid !== currentUid;
-
-      if (!stateChanged && !identityChanged) {
-        if (session.authorized) {
-          appShellController.setProfile(
-            session.profile
-          );
+  unsubscribeSession = sessionService.subscribe((session) => {
+    if (disposed) return;
+    const currentUid = session.profile?.uid ?? null;
+    const stateChanged = previousSessionState !== session.state;
+    const identityChanged = previousUid !== currentUid;
+    const oldProfile = previousProfile;
+    previousProfile = session.profile;
+    if (!stateChanged && !identityChanged) {
+      if (session.authorized) {
+        appShellController.setProfile(session.profile);
+        const scopeChanged = scopeKey(oldProfile) !== scopeKey(session.profile);
+        const nameChanged = oldProfile?.displayName !== session.profile.displayName;
+        if (routerInitialized && (scopeChanged || (nameChanged && router.getCurrentRoute()?.path === '/home'))) {
+          void refreshAuthorizedRoute();
         }
-
-        return;
+      } else if (session.state === SESSION_STATES.ERROR) {
+        updateRestrictedMessage(session);
       }
+      endInactiveSession();
+      return;
+    }
+    previousSessionState = session.state;
+    previousUid = currentUid;
+    navigationVersion += 1;
+    clearSessionError();
+    if (session.authorized) setElementHidden(inactiveNotice, true);
+    const canNavigate = session.authorized || session.state === SESSION_STATES.UNAUTHENTICATED;
+    applySessionState(session, { pendingNavigation: canNavigate });
+    if (routerInitialized && !canNavigate) router.suspend();
+    if (routerInitialized && canNavigate) {
+      void navigateSafely(session.authorized ? '/home' : '/');
+    }
+    endInactiveSession();
+  });
+}
 
-      previousSessionState = session.state;
-      previousUid = currentUid;
-
-      navigationVersion += 1;
-
-      clearSessionError();
-
-      const canNavigate =
-        session.authorized ||
-        session.state ===
-          SESSION_STATES.UNAUTHENTICATED;
-
-      applySessionState(session, {
-        pendingNavigation: canNavigate,
-      });
-
-      if (!routerInitialized || !canNavigate) {
-        return;
-      }
-
-      const target =
-        session.authorized ? '/home' : '/';
-
-      void navigateSafely(target);
-    });
+async function refreshAuthorizedRoute() {
+  const version = ++navigationVersion;
+  setElementHidden(outlet, true);
+  try {
+    // Runs all guards again, discards stale mounted pages and reloads their data.
+    await router.refresh();
+    if (disposed || version !== navigationVersion || !sessionService.isAuthorized()) return;
+    synchronizeRoute();
+    applySessionState(sessionService.getSnapshot());
+  } catch (error) {
+    if (!disposed && version === navigationVersion) {
+      console.error('[Natural Labs OS] Route synchronization failed:', error);
+      void navigateSafely('/home');
+    }
+  }
 }
 
 // --------------------------------------------------
@@ -867,6 +895,7 @@ function registerSessionControls() {
   unsubscribeAuth = authService.subscribe(() => {
     if (!disposed) {
       updateLogoutButtons();
+      endInactiveSession();
     }
   });
 
@@ -1009,6 +1038,9 @@ function cleanup() {
 
   previousSessionState = null;
   previousUid = null;
+  previousProfile = null;
+  inactiveNotice = null;
+  endingInactiveSession = false;
 
   authLayout = null;
   appLayout = null;

@@ -807,6 +807,60 @@ service cloud.firestore {
             && managerAt(before, id) && !managerAt(after, id)));
     }
 
+    // Status changes preserve identity, role and assigned permissions.
+    function canChangeStaffStatus(uid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return isAuthenticated() && uid != request.auth.uid
+        && after.diff(before).affectedKeys().hasOnly(['status'])
+        && ((before.status == 'active' && after.status == 'inactive')
+          || (before.status == 'inactive' && after.status == 'active'))
+        && canChangeStatusAs(currentProfile(), before, after)
+        && (after.status != 'active' || (after.role == 'warehouse-manager'
+          ? activeWarehouse(after.warehouseId) && after.areaIds == []
+          : validOrganization(after)))
+        && (before.role != 'warehouse-manager'
+          || (before.status == 'active'
+            ? get(warehousePath(before.warehouseId)).data.managerUid == uid
+              && getAfter(warehousePath(before.warehouseId)).data.managerUid == null
+            : get(warehousePath(before.warehouseId)).data.managerUid == null
+              && getAfter(warehousePath(before.warehouseId)).data.managerUid == uid));
+    }
+
+    function canChangeStatusAs(actor, before, after) {
+      let permission = after.status == 'active' ? 'collaborators.activate' : 'collaborators.deactivate';
+      return actor.status == 'active'
+        && actor.security.mustChangePassword == false
+        && request.auth.token.email == actor.email
+        && ((actor.role == 'owner' && before.role in [
+          'warehouse-manager', 'area-manager', 'operator', 'external-provider'])
+          || (actor.role == 'warehouse-manager'
+            && before.role in ['area-manager', 'operator']
+            && before.warehouseId == actor.warehouseId
+            && 'collaborators.read' in actor.get('permissions', [])
+            && permission in actor.get('permissions', [])
+            && issuerWarehouseMatches(actor.warehouseId, request.auth.uid)));
+    }
+
+    function ownerChangesManagerStatus(id) {
+      let previous = resource.data.managerUid;
+      let next = request.resource.data.managerUid;
+      let uid = previous == null ? next : previous;
+      let before = get(userPath(uid)).data;
+      let after = getAfter(userPath(uid)).data;
+      return isOwner() && validId(uid) && uid != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'managerUid', 'updatedAt', 'updatedBy'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid
+        && managerAt(before, id) && managerAt(after, id)
+        && after.diff(before).affectedKeys().hasOnly(['status'])
+        && ((previous == uid && next == null
+          && before.status == 'active' && after.status == 'inactive')
+          || (previous == null && next == uid && resource.data.status == 'active'
+            && before.status == 'inactive' && after.status == 'active'));
+    }
+
     match /users/{uid} {
 
       allow get: if isSelf(uid)
@@ -821,7 +875,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(registrationFields())
         && validRegistrationProfile(uid, request.resource.data);
 
-      allow update: if canEditCollaborator(uid)
+      allow update: if canChangeStaffStatus(uid)
+        || canEditCollaborator(uid)
         || canAssignStaffPermissions(uid)
         || canClearLegacyReference(uid, resource.data.email);
       allow delete: if false;
@@ -848,7 +903,7 @@ service cloud.firestore {
       allow list: if isOwner();
 
       allow update: if isAuthenticated()
-        && (ownerMovesManager(warehouseId) || canClaimWarehouse(warehouseId));
+        && (ownerChangesManagerStatus(warehouseId) || ownerMovesManager(warehouseId) || canClaimWarehouse(warehouseId));
 
       allow create, delete: if false;
 
