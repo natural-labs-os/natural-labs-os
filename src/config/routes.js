@@ -42,6 +42,15 @@ import {
 } from '../modules/collaborators/collaborators-page.js';
 
 import {
+  renderWarehousesPage,
+  mountWarehousesPage,
+} from '../modules/warehouses/warehouses-page.js';
+
+import { renderAreasPage, mountAreasPage } from '../modules/areas/areas-page.js';
+
+import { ROLES } from './roles-config.js';
+
+import {
   sessionService,
 } from '../services/session-service.js';
 
@@ -238,6 +247,37 @@ export const routes = [
     },
 
     render: renderHomePage,
+  },
+
+  {
+    name: 'warehouses',
+
+    path: '/warehouses',
+
+    title: 'Bodegas',
+
+    meta: {
+      requiresAuth: true,
+    },
+
+    guards: [
+      () => sessionService.getCurrentProfile()?.role === ROLES.OWNER
+        ? true
+        : '/home',
+    ],
+
+    render: renderWarehousesPage,
+
+    mount: mountWarehousesPage,
+  },
+
+  {
+    name: 'areas',
+    path: '/areas',
+    title: 'Áreas',
+    meta: { requiresAuth: true, permission: PERMISSIONS.AREAS_MANAGE },
+    render: renderAreasPage,
+    mount: mountAreasPage,
   },
 
   {
