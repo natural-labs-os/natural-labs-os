@@ -26,7 +26,7 @@
   .warehouse-table-wrap { overflow-x: auto; max-width: 100%; }
   .warehouse-table {
     width: 100%;
-    min-width: 42rem;
+    min-width: 50rem;
     border-collapse: collapse;
     text-align: left;
     font-size: var(--font-size-sm);
@@ -37,9 +37,10 @@
       overflow-wrap: anywhere;
     }
     th { color: var(--color-text-secondary); background: var(--color-surface-secondary); }
-    td:first-child { width: 32%; }
-    td:nth-child(2) { width: 25%; }
-    td:last-child { white-space: nowrap; }
+    td:first-child { width: 28%; }
+    td:nth-child(2) { width: 23%; }
+    td:nth-last-child(-n+2) { white-space: nowrap; }
+    .warehouse-actions .btn { white-space: nowrap; }
     tbody tr:last-child td { border-bottom: 0; }
     tbody tr:hover { background: var(--color-surface-secondary); }
     .warehouse-empty { text-align: center; color: var(--color-text-secondary); padding: var(--space-5); }
