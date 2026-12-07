@@ -36,6 +36,8 @@ export const PERMISSIONS = Object.freeze({
   COLLABORATORS_ASSIGN_PERMISSIONS:
     'collaborators.assign-permissions',
 
+  AREAS_MANAGE: 'areas.manage',
+
   SECURITY_RESET_PASSWORD:
     'security.reset-password',
 
@@ -204,6 +206,14 @@ export const PERMISSION_DEFINITIONS =
 
       }),
 
+    [PERMISSIONS.AREAS_MANAGE]: definePermission({
+      id: PERMISSIONS.AREAS_MANAGE,
+      group: PERMISSION_GROUPS.COLLABORATORS,
+      label: 'Gestionar áreas',
+      description: 'Permite administrar áreas dentro del alcance organizacional autorizado.',
+      eligibleRoles: ADMINISTRATIVE_ROLES,
+    }),
+
     [PERMISSIONS.SECURITY_RESET_PASSWORD]:
       definePermission({
 
@@ -252,6 +262,8 @@ export const DEFAULT_ROLE_PERMISSIONS =
       PERMISSIONS.COLLABORATORS_DEACTIVATE,
 
       PERMISSIONS.COLLABORATORS_ASSIGN_PERMISSIONS,
+
+      PERMISSIONS.AREAS_MANAGE,
 
       PERMISSIONS.SECURITY_RESET_PASSWORD,
 
