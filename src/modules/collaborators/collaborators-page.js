@@ -3,6 +3,8 @@
  */
 import { canResetTarget, isResetCredentialError, resetCollaboratorPassword } from '../../services/password-reset-service.js';
 import { collaboratorService } from '../../services/collaborator-service.js';
+import { bulkManageCollaborators, canBulkManage } from '../../services/collaborator-bulk-service.js';
+import { BULK_LIMIT, BULK_ERRORS, collaboratorBulkVersion } from '../../config/collaborator-bulk-config.js';
 import { invitationService } from '../../services/invitation-service.js';
 import { authorizationService } from '../../services/authorization-service.js';
 import { PERMISSIONS, getEligibleRolePermissions, getPermissionLabel, getPermissionDescription } from '../../config/permissions-config.js';
@@ -99,6 +101,13 @@ export function mountCollaboratorsPage(page) {
   let people = [], invites = [], org = { warehouses: [], areas: [] };
   let view = 'people';
   let modal = null, acting = false;
+  let bulkAction = '';
+  const selected = new Set();
+  const bulkLabels = {activate:'Activar',deactivate:'Desactivar',transfer:'Trasladar'};
+  const bulkPermissions = {activate:PERMISSIONS.COLLABORATORS_ACTIVATE,deactivate:PERMISSIONS.COLLABORATORS_DEACTIVATE,transfer:PERMISSIONS.COLLABORATORS_UPDATE};
+  const bulkAllowed = action => authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_READ) && authorizationService.hasPermission(bulkPermissions[action]) && (action !== 'transfer' || actor?.role === 'owner');
+  const bulkActions = Object.keys(bulkLabels).filter(bulkAllowed);
+  const eligible = item => Boolean(bulkAction && bulkAllowed(bulkAction) && canBulkManage(item,bulkAction));
   const canManageInvites = () => authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_CREATE);
   const inviteRadio = page.querySelector('[value="invites"]');
   if (!canManageInvites()) {
@@ -540,6 +549,111 @@ export function mountCollaboratorsPage(page) {
     }
   }
 
+  async function openBulk() {
+    if (disposed || acting || loading || failed || !bulkAction || !bulkAllowed(bulkAction)) return;
+    const action = bulkAction;
+    const targets = people.filter(item => selected.has(item.uid));
+    if (!targets.length || targets.length > BULK_LIMIT || targets.length !== selected.size || !targets.every(eligible)) return;
+    acting = true;
+    syncBulkControls();
+    error.textContent = '';
+    const input = {action,targets:targets.map(item => ({uid:item.uid,expectedVersion:collaboratorBulkVersion(item)}))};
+    try {
+      collaboratorService.assertActor(actor);
+      const content = el('div','form');
+      const names = el('div','form-field');
+      names.append(el('p','form-field__label',`${targets.length} colaboradores seleccionados`));
+      const roster = el('ul','form-field__hint');
+      for (const item of targets) roster.append(el('li','',`${item.displayName} · ${item.employeeNumber ?? item.email} · ${warehouseName(item.warehouseId)}`));
+      names.append(roster); content.append(names);
+      if (action === 'transfer') {
+        const destinations = org.warehouses.filter(w => w.status === 'active' && targets.every(t => t.warehouseId !== w.id));
+        if (!destinations.length) throw new Error('INVALID_ASSIGNMENT');
+        const requiresAreas = targets.some(t => t.role !== 'warehouse-manager');
+        const destination = el('select','form-select'); destination.id='bulk-destination';
+        const label = el('label','form-field__label','Bodega de destino');label.htmlFor=destination.id;
+        options(destination,destinations.map(w=>[w.id,w.name]),'Selecciona una bodega');
+        const areasBox = el('fieldset','form-options');
+        const hint = el('p','form-field__hint','Selecciona de 1 a 3 áreas comunes para los encargados de área y operativos. Los encargados de bodega no reciben áreas. Para destinos de área distintos, realiza operaciones separadas.');
+        const validation = el('p','form-field__error'); validation.setAttribute('role','alert');
+        const renderAreas = () => {
+          areasBox.replaceChildren(el('legend','form-options__legend','Áreas de destino'));
+          if (!requiresAreas) return;
+          const choices = org.areas.filter(a=>a.status === 'active' && a.warehouseId === destination.value);
+          if (!choices.length) areasBox.append(el('p','form-field__hint','No hay áreas activas disponibles.'));
+          for (const item of choices) {
+            const choice = el('label','form-choice'); const check = el('input','form-choice__control'); check.type='checkbox';check.value=item.id;
+            choice.append(check,document.createTextNode(item.name));areasBox.append(choice);
+          }
+        };
+        destination.addEventListener('change',renderAreas);renderAreas();
+        content.append(label,destination);
+        if (requiresAreas) content.append(hint,areasBox);
+        content.append(validation);
+        while (!disposed) {
+          modal = createModal({title:'Configurar traslado masivo',content,confirmLabel:'Revisar traslado',cancelLabel:'Cancelar'});
+          const answer = await modal.open();modal.destroy();modal=null;
+          if (answer !== 'confirmed' || disposed) return;
+          const areaIds = requiresAreas ? [...areasBox.querySelectorAll('input:checked')].map(c=>c.value) : [];
+          if (!destinations.some(w=>w.id === destination.value) || (requiresAreas && (areaIds.length < 1 || areaIds.length > 3))) {
+            validation.textContent='Selecciona una bodega y, cuando corresponda, entre una y tres áreas activas.';continue;
+          }
+          input.warehouseId=destination.value;input.areaIds=areaIds;break;
+        }
+        if (disposed) return;
+      }
+      const review = el('div','form');
+      review.append(names);
+      if (action === 'transfer') review.append(el('p','form-field__hint',`Destino: ${warehouseName(input.warehouseId)}. Áreas comunes: ${input.areaIds.map(areaName).join(', ') || 'Sin áreas'}. Se conservarán roles y permisos.`));
+      else review.append(el('p','form-field__hint',action === 'deactivate' ? 'Se bloqueará el acceso empresarial. Se conservarán identidad, historial y asignaciones.' : 'Se restablecerá el acceso empresarial si todas las asignaciones siguen siendo válidas.'));
+      review.append(el('p','form-field__hint','La operación se aplicará a todos los seleccionados o a ninguno.'));
+      modal = createModal({title:`${bulkLabels[action]} colaboradores`,content:review,variant:action === 'deactivate'?MODAL_VARIANTS.DANGER:MODAL_VARIANTS.CONFIRMATION,confirmLabel:bulkLabels[action],cancelLabel:'Cancelar'});
+      if (await modal.open() !== 'confirmed' || disposed) return;
+      modal.destroy();modal=null;
+      collaboratorService.assertActor(actor);
+      feedback.textContent='Procesando operación masiva…';
+      const result = await bulkManageCollaborators(input,actor.uid,()=>!disposed && page.isConnected);
+      if (!disposed) { selected.clear(); await load();if (!failed) feedback.textContent=`Operación completada: ${result.count} colaboradores actualizados.`; }
+    } catch (err) {
+      if (!disposed) {
+        selected.clear();
+        // A lost response can mean a committed operation. Never retry automatically.
+        await load();
+        if (!disposed) error.textContent=BULK_ERRORS[err?.code ?? err?.message] ?? BULK_ERRORS.BACKEND_UNAVAILABLE;
+      }
+    } finally {
+      modal?.destroy();modal=null;acting=false;
+      if (!disposed) syncBulkControls();
+    }
+  }
+
+  function syncBulkControls() {
+    for (const node of results.querySelectorAll('[data-bulk-control]')) node.disabled=acting || loading || (node.dataset.bulkControl === 'execute' && !selected.size) || (node.dataset.bulkControl === 'check' && !node.checked && selected.size>=BULK_LIMIT);
+  }
+
+  function renderBulkToolbar(visible) {
+    if (!bulkActions.length || view !== 'people') return;
+    const available = visible.filter(eligible);
+    const validIds = new Set(available.map(p=>p.uid));
+    for (const uid of selected) if (!validIds.has(uid)) selected.delete(uid);
+    const card=el('section','card');const body=el('div','card__body form');
+    const controls=el('div','form-actions');
+    const label=el('label','form-field__label','Gestión masiva');label.htmlFor='bulk-action';
+    const action=el('select','form-select');action.id='bulk-action';action.dataset.bulkControl='action';
+    options(action,bulkActions.map(a=>[a,bulkLabels[a]]),'Selecciona una operación');action.value=bulkAction;
+    action.addEventListener('change',()=>{if(acting)return;bulkAction=action.value;selected.clear();render();});
+    body.append(label,action);
+    if (bulkAction) {
+      const selectAll=el('button','btn btn--secondary',available.length>BULK_LIMIT?`Seleccionar primeros ${BULK_LIMIT}`:'Seleccionar todos los elegibles');selectAll.type='button';selectAll.dataset.bulkControl='select';
+      selectAll.addEventListener('click',()=>{if(acting)return;selected.clear();for(const item of available.slice(0,BULK_LIMIT)) selected.add(item.uid);render();});
+      const clear=el('button','btn btn--ghost','Limpiar selección');clear.type='button';clear.dataset.bulkControl='clear';clear.addEventListener('click',()=>{if(acting)return;selected.clear();render();});
+      const execute=el('button',bulkAction==='deactivate'?'btn btn--danger':'btn btn--primary',bulkLabels[bulkAction]+' seleccionados');execute.type='button';execute.dataset.bulkControl='execute';execute.addEventListener('click',()=>void openBulk());
+      controls.append(selectAll,clear,execute);
+      body.append(el('p','form-field__hint',`${selected.size} seleccionados · ${available.length} elegibles visibles · máximo ${BULK_LIMIT} por operación`),controls);
+    }
+    card.append(body);results.append(card);
+  }
+
   function render() {
     results.replaceChildren();
     renderSummary();
@@ -553,6 +667,7 @@ export function mountCollaboratorsPage(page) {
       (!search.value.trim() || fold([item.displayName, item.employeeNumber, item.email].join(' ')).includes(fold(search.value)))
     );
     feedback.textContent = `${visible.length} de ${rows.length} ${view === 'people' ? 'colaboradores' : 'invitaciones'}`;
+    renderBulkToolbar(visible);
     if (!visible.length) {
       const card = el('div', 'card');
       card.append(el('p', 'card__body', rows.length ? 'No hay resultados con estos filtros.' : 'No hay registros disponibles.'));
@@ -567,6 +682,13 @@ export function mountCollaboratorsPage(page) {
       heading.append(el('h2', 'card__title', item.displayName),
         el('p', 'card__subtitle', `${item.employeeNumber ?? item.email} · ${getRoleLabel(item.role)}`));
       header.append(heading);
+      if (view === 'people' && eligible(item)) {
+        const choice=el('label','form-choice');const check=el('input','form-choice__control');check.type='checkbox';check.checked=selected.has(item.uid);check.dataset.bulkControl='check';
+        check.setAttribute('aria-label',`Seleccionar ${item.displayName}`);
+        check.disabled=acting || (!check.checked && selected.size>=BULK_LIMIT);
+        check.addEventListener('change',()=>{if(acting)return;if(check.checked && selected.size<BULK_LIMIT)selected.add(item.uid);else selected.delete(item.uid);render();});
+        choice.append(check,document.createTextNode('Seleccionar'));header.append(choice);
+      }
       const body = el('div', 'card__body form-field');
       const state = view === 'people' ? STATUS[item.status] ?? item.status : getInvitationStatusLabel(getEffectiveInvitationStatus(item));
       body.append(el('p', 'form-field__label', state),
@@ -617,6 +739,7 @@ export function mountCollaboratorsPage(page) {
       grid.append(card);
     }
     results.append(grid);
+    syncBulkControls();
   }
 
   async function load() {
@@ -626,7 +749,7 @@ export function mountCollaboratorsPage(page) {
     page.setAttribute('aria-busy', 'true');
     error.textContent = '';
     feedback.textContent = 'Cargando información empresarial...';
-    people = []; invites = [];
+    people = []; invites = []; selected.clear();
     render();
     try {
       const [p, i, o] = await Promise.all([
@@ -679,7 +802,7 @@ export function mountCollaboratorsPage(page) {
   on(area, 'change', render);
   on(warehouse, 'change', () => { populateAreas(); render(); });
   for (const radio of page.querySelectorAll('[name="directory-view"]')) on(radio, 'change', () => {
-    if (radio.checked && (radio.value !== 'invites' || canManageInvites())) { view = radio.value; populateStatuses(); render(); if (view === 'invites') void load(); }
+    if (radio.checked && (radio.value !== 'invites' || canManageInvites())) { view = radio.value; selected.clear(); bulkAction = ''; populateStatuses(); render(); if (view === 'invites') void load(); }
   });
   on($('[data-clear]'), 'click', () => {
     search.value = role.value = status.value = warehouse.value = area.value = '';
