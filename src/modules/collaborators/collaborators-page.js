@@ -103,9 +103,9 @@ export function mountCollaboratorsPage(page) {
   let modal = null, acting = false;
   let bulkAction = '';
   const selected = new Set();
-  const bulkLabels = {activate:'Activar',deactivate:'Desactivar',transfer:'Trasladar'};
+  const bulkLabels = {activate:'Activar',deactivate:'Desactivar',transfer:'Trasladar / reasignar'};
   const bulkPermissions = {activate:PERMISSIONS.COLLABORATORS_ACTIVATE,deactivate:PERMISSIONS.COLLABORATORS_DEACTIVATE,transfer:PERMISSIONS.COLLABORATORS_UPDATE};
-  const bulkAllowed = action => authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_READ) && authorizationService.hasPermission(bulkPermissions[action]) && (action !== 'transfer' || actor?.role === 'owner');
+  const bulkAllowed = action => authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_READ) && authorizationService.hasPermission(bulkPermissions[action]) && (action !== 'transfer' || ['owner','warehouse-manager'].includes(actor?.role));
   const bulkActions = Object.keys(bulkLabels).filter(bulkAllowed);
   const eligible = item => Boolean(bulkAction && bulkAllowed(bulkAction) && canBulkManage(item,bulkAction));
   const canManageInvites = () => authorizationService.hasPermission(PERMISSIONS.COLLABORATORS_CREATE);
@@ -275,7 +275,7 @@ export function mountCollaboratorsPage(page) {
       modal = createModal({title: 'Editar colaborador', description: `${item.employeeNumber ?? item.email} · ${getRoleLabel(item.role)}`, content, confirmLabel: 'Guardar cambios', cancelLabel: 'Volver'});
       const answer = await modal.open();
       if (answer !== 'confirmed' || disposed) return;
-      const changes = {displayName: name.value, expectedRole: item.role, expectedWarehouseId: item.warehouseId, expectedAreaIds: [...item.areaIds]};
+      const changes = {displayName: name.value, expectedVersion: collaboratorBulkVersion(item)};
       if (assignable && change.checked) {
         changes.role = nextRole.value;
         changes.warehouseId = destination.value;
@@ -284,7 +284,7 @@ export function mountCollaboratorsPage(page) {
       await collaboratorService.updateCollaborator(item.uid, changes);
       if (!disposed) { await load(); if (!failed) feedback.textContent = 'Colaborador actualizado correctamente.'; }
     } catch (err) {
-      if (!disposed) error.textContent = ({'collaborator/invalid-name':'Introduce un nombre de 2 a 150 caracteres.', 'collaborator/invalid-assignment':'Selecciona una bodega válida y entre una y tres áreas.', 'collaborator/stale':'La asignación cambió. Actualiza el directorio antes de continuar.', 'collaborator/warehouse-unavailable':'La bodega no está disponible o está inactiva.', 'permission-denied':'Cambio no autorizado o asignación no disponible.'})[err?.code ?? err?.message] ?? 'No se pudo actualizar el colaborador.';
+      if (!disposed) error.textContent = ({'collaborator/invalid-name':'Introduce un nombre de 2 a 150 caracteres.', 'collaborator/invalid-assignment':'Selecciona una bodega válida y entre una y tres áreas.', 'collaborator/stale':'La asignación cambió. Actualiza el directorio antes de continuar.', 'collaborator/warehouse-unavailable':'La bodega no está disponible o está inactiva.', 'collaborator/area-unavailable':'Una o más áreas están inactivas, no existen o no pertenecen a la bodega.', 'collaborator/unauthorized':'No tienes autorización para editar este colaborador.', 'collaborator/session-changed':'La sesión cambió. Inicia sesión nuevamente.', 'collaborator/invalid-profile':'El perfil contiene datos no válidos.', 'collaborator/security-pending':'El colaborador tiene una operación de seguridad pendiente.', 'collaborator/backend-unavailable':'No se pudo confirmar la actualización. Actualiza el directorio antes de reintentar.', 'permission-denied':'Cambio no autorizado o asignación no disponible.'})[err?.code ?? err?.message] ?? 'No se pudo actualizar el colaborador.';
     } finally { modal?.destroy(); modal = null; acting = false; }
   }
 
@@ -567,7 +567,7 @@ export function mountCollaboratorsPage(page) {
       for (const item of targets) roster.append(el('li','',`${item.displayName} · ${item.employeeNumber ?? item.email} · ${warehouseName(item.warehouseId)}`));
       names.append(roster); content.append(names);
       if (action === 'transfer') {
-        const destinations = org.warehouses.filter(w => w.status === 'active' && targets.every(t => t.warehouseId !== w.id));
+        const destinations = org.warehouses.filter(w => w.status === 'active' && (actor.role === 'owner' || w.id === actor.warehouseId) && targets.every(t => t.role !== 'warehouse-manager' || t.warehouseId !== w.id));
         if (!destinations.length) throw new Error('INVALID_ASSIGNMENT');
         const requiresAreas = targets.some(t => t.role !== 'warehouse-manager');
         const destination = el('select','form-select'); destination.id='bulk-destination';

@@ -5,7 +5,7 @@ import { normalizeBulkRequest, BULK_ERRORS, INTERNAL_ROLES } from '../config/col
 export function canBulkManage(profile,action) {
   if (action === 'activate') return authorizationService.canActivateCollaborator(profile);
   if (action === 'deactivate') return authorizationService.canDeactivateCollaborator(profile);
-  return action === 'transfer' && authorizationService.getCurrentProfile()?.role === 'owner' && profile.status === 'active' && INTERNAL_ROLES.includes(profile.role) && authorizationService.canUpdateCollaborator(profile);
+  return action === 'transfer' && (['owner','warehouse-manager'].includes(authorizationService.getCurrentProfile()?.role)) && profile.status === 'active' && INTERNAL_ROLES.includes(profile.role) && authorizationService.canUpdateCollaborator(profile);
 }
 export async function bulkManageCollaborators(input, actorUid, isCurrent = () => true) {
   const data = normalizeBulkRequest(input);

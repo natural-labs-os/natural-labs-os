@@ -4,7 +4,7 @@ import { areaVersion } from '../../config/area-management-config.js';
 import { getOrganizationStatusLabel } from '../../config/organization-config.js';
 import { authorizationService } from '../../services/authorization-service.js';
 import { ROLES } from '../../config/roles-config.js';
-import { createModal } from '../../components/modal.js';
+import { confirmOrganizationStatus, organizationStatusError } from '../../components/organization-status-dialog.js';
 const messages = {
   AREA_CODE_EXISTS:'El código ya existe. Utiliza otro.', AREA_CHANGED:'El área cambió. Actualiza el directorio e intenta nuevamente.',
   AREA_HAS_COLLABORATORS:'Hay colaboradores activos asignados. Reasígnalos o desactívalos antes.', AREA_HAS_INVITATIONS:'Hay invitaciones pendientes vinculadas. Resuélvelas antes.',
@@ -55,7 +55,7 @@ export function mountAreasPage(page) {
   dialog.addEventListener('close',()=>{if(opener?.isConnected)opener.focus();});dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
   async function persist(data,inForm=false){busy=true;controls();notice(inForm?'[data-form-error]':'[data-error]');notice('[data-success]');try{await saveArea(data,current);if(!current())return;busy=false;if(inForm)close();notice('[data-success]','Área guardada correctamente.');await refresh();}catch(e){if(current())notice(inForm?'[data-form-error]':'[data-error]',message(e));}finally{busy=false;if(current())controls();}}
   form.addEventListener('submit',e=>{e.preventDefault();if(busy||!ready)return;try{const data={name:fields.name.value,code:fields.code.value,description:fields.description.value,warehouseId:fields.warehouseId.value,status:editing?.status||'active'};if(editing)Object.assign(data,{id:editing.id,expectedVersion:areaVersion(editing)});void persist(data,true);}catch(err){notice('[data-form-error]',message(err));}});
-  async function toggle(a){if(busy||!ready)return;const status=a.status==='active'?'inactive':'active';busy=true;controls();try{confirmation=createModal({title:status==='active'?'Activar área':'Desactivar área',description:`${a.name}: ${status==='active'?'se habilitará para asignaciones.':'se bloquearán nuevas asignaciones. Se comprobarán las dependencias.'}`,variant:'confirmation',confirmLabel:'Confirmar',cancelLabel:'Cancelar'});const answer=await confirmation.open();if(answer!=='confirmed'||!current())return;await persist({id:a.id,expectedVersion:areaVersion(a),name:a.name,code:a.code,description:a.description,warehouseId:a.warehouseId,status});}catch(e){if(current())notice('[data-error]',message(e));}finally{confirmation?.destroy();confirmation=null;busy=false;if(current())controls();}}
+  async function toggle(a){if(busy||!ready)return;busy=true;controls();notice('[data-error]');notice('[data-success]');try{if(await confirmOrganizationStatus('area',a,areaVersion(a),current,m=>confirmation=m)){if(!current())return;busy=false;notice('[data-success]','Estado del área actualizado.');await refresh();}}catch(e){if(current())notice('[data-error]',organizationStatusError(e));}finally{confirmation?.destroy();confirmation=null;busy=false;if(current())controls();}}
   $('[data-new]').addEventListener('click',()=>open());$('[data-refresh]').addEventListener('click',refresh);$('[data-cancel]').addEventListener('click',close);$('#area-search').addEventListener('input',render);$('#area-filter-status').addEventListener('change',render);filter.addEventListener('change',render);void refresh();
   return ()=>{disposed=true;confirmation?.destroy();if(dialog.open)dialog.close();};
 }
