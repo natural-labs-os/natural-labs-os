@@ -1,4 +1,5 @@
 /** Natural Labs OS — Transactional area management (server only). */
+import { readDependencies, hasBlockingDependencies } from './organization-status-service.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import { createHash } from 'node:crypto';
 import { PERMISSIONS } from '../../src/config/permissions-config.js';
@@ -26,7 +27,7 @@ export async function manageArea(req, services = getFirebaseAdminServices()) {
     if (!warehouse.exists) fail(404, 'WAREHOUSE_NOT_FOUND');
     let parent;
     try { parent = normalizeWarehouse(warehouse.id, warehouse.data()); } catch { fail(409,'WAREHOUSE_INVALID'); }
-    if (parent.status !== 'active') fail(409,'WAREHOUSE_INACTIVE');
+    if (parent.status !== 'active' && input.status === 'active') fail(409,'WAREHOUSE_INACTIVE');
     const snapshot = await tx.get(ref);
     const { id, expectedVersion, ...data } = input;
     const audit = { updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.uid };
@@ -43,10 +44,8 @@ export async function manageArea(req, services = getFirebaseAdminServices()) {
       if (current.warehouseId !== data.warehouseId || current.code !== data.code) fail(400,'AREA_IDENTITY_IMMUTABLE');
       if (version !== expectedVersion) fail(409,'AREA_CHANGED');
       if (current.status === 'active' && data.status === 'inactive') {
-        const users = await tx.get(firestore.collection('users').where('areaIds','array-contains',ref.id));
-        const invitations = await tx.get(firestore.collection('invitations').where('areaIds','array-contains',ref.id));
-        if (users.docs.some(doc => doc.data().status === 'active')) fail(409,'AREA_HAS_COLLABORATORS');
-        if (invitations.docs.some(doc => doc.data().status === 'pending')) fail(409,'AREA_HAS_INVITATIONS');
+        const deps = await readDependencies(firestore,tx,'area',ref.id);
+        if (hasBlockingDependencies(deps)) fail(409,deps.activeUsers?'AREA_HAS_COLLABORATORS':'AREA_HAS_INVITATIONS');
       }
       tx.update(ref,{name:data.name,description:data.description,status:data.status,...audit});
     }

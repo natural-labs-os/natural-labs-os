@@ -1,3 +1,4 @@
+import { confirmOrganizationStatus, organizationStatusError } from '../../components/organization-status-dialog.js';
 /** Natural Labs OS — Warehouse management: create, read and update. */
 import { icon } from '@fortawesome/fontawesome-svg-core';
 import { faWarehouse, faPlus, faRotateRight, faXmark, faCheckCircle, faPauseCircle, faPenToSquare } from '@fortawesome/free-solid-svg-icons';
@@ -131,7 +132,9 @@ function renderWarehouseRow(warehouse) {
   editIcon.setAttribute('aria-hidden', 'true');
   editIcon.innerHTML = glyph(faPenToSquare);
   editButton.append(editIcon, element('span', '', 'Editar'));
-  actions.append(editButton);
+  const statusButton = element('button','btn btn--secondary',warehouse.status === 'active' ? 'Desactivar' : 'Activar');
+  statusButton.type = 'button'; statusButton.dataset.statusWarehouse = warehouse.id;
+  actions.append(editButton,statusButton);
   row.append(identity, element('td', '', warehouse.address || 'Sin dirección'),
     element('td', '', warehouse.description || 'Sin descripción'), status, actions);
   return row;
@@ -169,6 +172,7 @@ export function mountWarehousesPage(page) {
   const descriptionInput = form.elements.namedItem('description');
 
   let disposed = false;
+  let statusModal = null;
   let saving = false;
   let loading = false;
   let loadSequence = 0;
@@ -194,6 +198,7 @@ export function mountWarehousesPage(page) {
     cancelButton.textContent = needsRefresh ? 'Cerrar y actualizar' : 'Cancelar';
     for (const field of fields) field.disabled = saving;
     codeInput.readOnly = Boolean(editing);
+    for (const b of list.querySelectorAll("button")) b.disabled = saving || loading;
   }
 
   function clearFieldErrors() {
@@ -302,6 +307,18 @@ export function mountWarehousesPage(page) {
     setFormOpen(true);
   }
 
+  async function onStatus(event) {
+    const button=event.target.closest?.('[data-status-warehouse]');
+    if(!button||!list.contains(button)||!isCurrent()||saving||loading||!available||createPanel.open)return;
+    const warehouse=warehouses.find(w=>w.id===button.dataset.statusWarehouse);if(!warehouse)return;
+    saving=true;syncButtons();setMessage(listError);setMessage(success);
+    try {
+      if(await confirmOrganizationStatus('warehouse',warehouse,getWarehouseEditVersion(warehouse),isCurrent,m=>statusModal=m)) {
+        if(isCurrent()){setMessage(success,'Estado de la bodega actualizado.');await refresh();}
+      }
+    } catch(e){if(isCurrent())setMessage(listError,organizationStatusError(e));}
+    finally {saving=false;if(isCurrent())syncButtons();}
+  }
   function onEdit(event) {
     const button = event.target.closest?.('[data-edit-warehouse]');
     if (!button || !list.contains(button) || !isCurrent() || saving || loading || !available || createPanel.open) return;
@@ -426,6 +443,7 @@ export function mountWarehousesPage(page) {
   }
 
   list.addEventListener('click', onEdit);
+  list.addEventListener('click', onStatus);
   closeButton.addEventListener('click', onCancel);
   createPanel.addEventListener('cancel', onNativeCancel);
   search.addEventListener('input', renderDirectory);
@@ -442,6 +460,8 @@ export function mountWarehousesPage(page) {
     disposed = true;
     if (createPanel.open) createPanel.close();
     list.removeEventListener('click', onEdit);
+    list.removeEventListener('click', onStatus);
+    statusModal?.destroy();
     closeButton.removeEventListener('click', onCancel);
     createPanel.removeEventListener('cancel', onNativeCancel);
     search.removeEventListener('input', renderDirectory);

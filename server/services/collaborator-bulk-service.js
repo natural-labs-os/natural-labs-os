@@ -23,7 +23,7 @@ export async function bulkManageCollaborators(req, services = getFirebaseAdminSe
     const actor = await requireActor(req,{...services,transaction:tx});
     requirePermission(actor, PERMISSIONS.COLLABORATORS_READ);
     requirePermission(actor, BULK_ACTIONS[input.action]);
-    if (input.action === 'transfer' && actor.role !== ROLES.OWNER) forbidden();
+    if (input.action === 'transfer' && actor.role !== ROLES.OWNER && (actor.role !== ROLES.WAREHOUSE_MANAGER || input.warehouseId !== actor.warehouseId)) forbidden();
     // All reads are completed before any writes. Cache repeated organization reads.
     const documents = new Map();
     async function read(collection,id) {
@@ -58,7 +58,7 @@ export async function bulkManageCollaborators(req, services = getFirebaseAdminSe
       if (['pending','changing'].includes(raw.security?.passwordResetOperation?.state)) fail(409,'SECURITY_OPERATION_PENDING');
       let patch;
       if (input.action === 'transfer') {
-        if (!INTERNAL_ROLES.includes(current.role) || current.status !== 'active' || current.warehouseId === input.warehouseId) invalidAssignment();
+        if (!INTERNAL_ROLES.includes(current.role) || current.status !== 'active' || (current.role === ROLES.WAREHOUSE_MANAGER && current.warehouseId === input.warehouseId)) invalidAssignment();
         patch = {warehouseId:input.warehouseId,areaIds:current.role === ROLES.WAREHOUSE_MANAGER ? [] : [...input.areaIds]};
         await checkAssignment({...current,...patch});
       } else {
