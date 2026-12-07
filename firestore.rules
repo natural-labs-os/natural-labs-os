@@ -116,7 +116,8 @@ service cloud.firestore {
         'collaborators.activate',
         'collaborators.deactivate',
         'collaborators.assign-permissions',
-        'security.reset-password'
+        'security.reset-password',
+        'areas.manage'
       ];
     }
 
@@ -197,7 +198,8 @@ service cloud.firestore {
 
     function canReadOrganization() {
       return hasPermission('collaborators.create')
-        || hasPermission('collaborators.read');
+        || hasPermission('collaborators.read')
+        || hasPermission('areas.manage');
     }
 
     // ------------------------------------------------
@@ -591,19 +593,6 @@ service cloud.firestore {
     // User profiles
     // ------------------------------------------------
 
-    function internalRole(role) {
-      return role in ['operator', 'area-manager', 'warehouse-manager'];
-    }
-
-
-    function validStaffTransition(before, after) {
-      return internalRole(before.role) && internalRole(after.role)
-        && before.status == 'active'
-        && (isOwner() || (before.role != 'warehouse-manager'
-          && after.role != 'warehouse-manager' && before.warehouseId == after.warehouseId))
-        && validOrganization(after);
-    }
-
     // Individual administrative permissions: Owner only.
     function securityOperationIdle(profile) {
       return !('passwordResetOperation' in profile.security)
@@ -621,28 +610,6 @@ service cloud.firestore {
         && after.permissions.hasOnly(permissionCatalog())
         && after.permissions.toSet().size() == after.permissions.size();
     }
-
-    function canEditCollaborator(uid) {
-      let before = resource.data;
-      let after = request.resource.data;
-      let changed = after.diff(before).affectedKeys();
-      return securityOperationIdle(before)
-        && hasPermission('collaborators.read')
-        && hasPermission('collaborators.update')
-        && uid != request.auth.uid
-        && canManageCollaborator(before)
-        && canManageCollaborator(after)
-        && changed.hasOnly(['displayName', 'warehouseId', 'areaIds', 'role', 'permissions'])
-        && after.displayName is string
-        && after.displayName.size() >= 2
-        && after.displayName.size() <= 150
-        && (after.role == before.role
-          ? !changed.hasAny(['permissions'])
-          : after.permissions == [])
-        && (!changed.hasAny(['role', 'warehouseId', 'areaIds'])
-          || validStaffTransition(before, after));
-    }
-
 
     // Status changes preserve identity, role and assigned permissions.
     function canChangeStaffStatus(uid) {
@@ -687,8 +654,8 @@ service cloud.firestore {
       // Only the trusted registration backend creates user profiles.
       allow create: if false;
 
+      // Name, role and assignment edits are performed only by the trusted backend.
       allow update: if canChangeStaffStatus(uid)
-        || canEditCollaborator(uid)
         || canAssignStaffPermissions(uid)
         || canClearLegacyReference(uid, resource.data.email);
       allow delete: if false;

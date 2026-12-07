@@ -1,0 +1,61 @@
+// Warehouse operations directory. Uses the shared theme and component tokens.
+.warehouses-page {
+  .warehouse-toolbar, .warehouse-filters {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  .warehouse-filters > .form-field:first-child { flex: 2 1 16rem; }
+  .warehouse-filters > .form-field:nth-child(2) { flex: 1 1 9rem; }
+  .warehouse-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+  }
+  .warehouse-metric {
+    display: flex;
+    flex-direction: row;
+    padding: var(--space-4);
+    align-items: center;
+    gap: var(--space-4);
+    min-width: 0;
+    strong { font-size: var(--font-size-2xl); }
+  }
+  .warehouse-table-wrap { overflow-x: auto; max-width: 100%; }
+  .warehouse-table {
+    width: 100%;
+    min-width: 50rem;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: var(--font-size-sm);
+    th, td {
+      padding: var(--space-4) var(--space-3);
+      border-bottom: 1px solid var(--color-border);
+      vertical-align: middle;
+      overflow-wrap: anywhere;
+    }
+    th { color: var(--color-text-secondary); background: var(--color-surface-secondary); }
+    td:first-child { width: 28%; }
+    td:nth-child(2) { width: 23%; }
+    td:nth-last-child(-n+2) { white-space: nowrap; }
+    .warehouse-actions .btn { white-space: nowrap; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: var(--color-surface-secondary); }
+    .warehouse-empty { text-align: center; color: var(--color-text-secondary); padding: var(--space-5); }
+  }
+  .warehouse-identity {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    > div { min-width: 0; }
+  }
+  .warehouse-modal { max-width: 44rem; }
+  .warehouse-modal-heading { flex: 1; }
+  @media (max-width: 640px) {
+    .warehouse-metrics { grid-template-columns: minmax(0, 1fr); }
+    .warehouse-toolbar > .btn, .warehouse-filters > .btn { width: 100%; }
+    .warehouse-modal .form-row--two { grid-template-columns: minmax(0, 1fr); }
+  }
+}

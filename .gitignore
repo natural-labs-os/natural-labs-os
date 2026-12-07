@@ -92,3 +92,5 @@ temp/
 *.key
 service-account.json
 firebase-adminsdk-*.json
+.vercel
+.env*

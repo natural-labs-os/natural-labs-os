@@ -47,34 +47,39 @@ class CollaboratorService {
 
   async updateCollaborator(uid, changes) {
     const actor = this.requireReader();
-    const db = firebaseService.getFirestore();
-    const ref = doc(db, 'users', uid);
-    const internal = [ROLES.OPERATOR, ROLES.AREA_MANAGER, ROLES.WAREHOUSE_MANAGER];
+    const auth = firebaseService.getAuth();
+    const user = auth.currentUser;
+    const check = () => {
+      this.assertActor(actor);
+      if (!user || auth.currentUser !== user || user.uid !== actor.uid) throw new Error('collaborator/session-changed');
+    };
     const displayName = String(changes.displayName ?? '').trim().replace(/\s+/g, ' ');
     if (displayName.length < 2 || displayName.length > 150) throw new Error('collaborator/invalid-name');
-    await runTransaction(db, async transaction => {
-      const snapshot = await transaction.get(ref);
-      this.assertActor(actor);
-      if (!snapshot.exists()) throw new Error('collaborator/not-found');
-      const current = normalizeUserProfile(uid, snapshot.data());
-      if (!authorizationService.canUpdateCollaborator(current)) throw new Error('collaborator/unauthorized');
-      if (changes.expectedRole !== current.role || changes.expectedWarehouseId !== current.warehouseId || JSON.stringify(changes.expectedAreaIds) !== JSON.stringify(current.areaIds)) throw new Error('collaborator/stale');
-      const patch = { displayName };
-      const structural = changes.role !== undefined;
-      if (structural) {
-        const { role, warehouseId, areaIds } = changes;
-        if (current.status !== 'active' || !internal.includes(current.role) || !internal.includes(role) || !authorizationService.canManageRole(role) || !warehouseId || !Array.isArray(areaIds) || new Set(areaIds).size !== areaIds.length || (role === ROLES.WAREHOUSE_MANAGER ? areaIds.length !== 0 : areaIds.length < 1 || areaIds.length > 3) || (actor.role !== ROLES.OWNER && warehouseId !== actor.warehouseId)) throw new Error('collaborator/invalid-assignment');
-        Object.assign(patch, {role, warehouseId, areaIds: [...areaIds]});
-        if (role !== current.role) patch.permissions = [];
-        // Assignment is stored exclusively on the collaborator profile.
-        const target = await transaction.get(doc(db, 'warehouses', warehouseId));
-        if (!target.exists() || target.data().status !== 'active') {
-          throw new Error('collaborator/warehouse-unavailable');
-        }
-      }
-      this.assertActor(actor);
-      transaction.update(ref, patch);
-    });
+    const payload = { uid, displayName, expectedVersion: changes.expectedVersion };
+    if (changes.role !== undefined) Object.assign(payload, { role: changes.role, warehouseId: changes.warehouseId, areaIds: changes.areaIds });
+    check();
+    const token = await user.getIdToken();
+    check();
+    let response, result;
+    try {
+      response = await fetch('/api/collaborators/update', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      result = await response.json();
+    } catch { throw new Error('collaborator/backend-unavailable'); }
+    check();
+    const errors = {
+      INVALID_NAME: 'collaborator/invalid-name', INVALID_ASSIGNMENT: 'collaborator/invalid-assignment',
+      INVALID_REQUEST: 'collaborator/invalid-assignment', WAREHOUSE_UNAVAILABLE: 'collaborator/warehouse-unavailable',
+      AREA_UNAVAILABLE: 'collaborator/area-unavailable', TARGET_CHANGED: 'collaborator/stale',
+      TARGET_INVALID: 'collaborator/invalid-profile', SECURITY_OPERATION_PENDING: 'collaborator/security-pending',
+      FORBIDDEN: 'collaborator/unauthorized', UNAUTHENTICATED: 'collaborator/session-changed',
+    };
+    if (!response.ok || result?.ok !== true || result.uid !== uid) {
+      throw new Error(Object.hasOwn(errors, result?.code) ? errors[result.code] : 'collaborator/backend-unavailable');
+    }
   }
 
   async updatePermissions(uid, permissions, expectedPermissions, expectedWarehouseId) {
