@@ -116,7 +116,8 @@ service cloud.firestore {
         'collaborators.activate',
         'collaborators.deactivate',
         'collaborators.assign-permissions',
-        'security.reset-password'
+        'security.reset-password',
+        'areas.manage'
       ];
     }
 
@@ -197,7 +198,8 @@ service cloud.firestore {
 
     function canReadOrganization() {
       return hasPermission('collaborators.create')
-        || hasPermission('collaborators.read');
+        || hasPermission('collaborators.read')
+        || hasPermission('areas.manage');
     }
 
     // ------------------------------------------------

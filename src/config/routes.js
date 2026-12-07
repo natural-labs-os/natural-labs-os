@@ -46,6 +46,8 @@ import {
   mountWarehousesPage,
 } from '../modules/warehouses/warehouses-page.js';
 
+import { renderAreasPage, mountAreasPage } from '../modules/areas/areas-page.js';
+
 import { ROLES } from './roles-config.js';
 
 import {
@@ -267,6 +269,15 @@ export const routes = [
     render: renderWarehousesPage,
 
     mount: mountWarehousesPage,
+  },
+
+  {
+    name: 'areas',
+    path: '/areas',
+    title: 'Áreas',
+    meta: { requiresAuth: true, permission: PERMISSIONS.AREAS_MANAGE },
+    render: renderAreasPage,
+    mount: mountAreasPage,
   },
 
   {

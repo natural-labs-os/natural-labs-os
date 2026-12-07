@@ -135,8 +135,9 @@ export const NAVIGATION_ITEMS = Object.freeze([
     icon: 'layers',
     type: NAVIGATION_TYPES.LINK,
     path: '/areas',
-    enabled: false,
-    roles: [ROLES.WAREHOUSE_MANAGER],
+    enabled: true,
+    permission: PERMISSIONS.AREAS_MANAGE,
+    roles: [ROLES.OWNER, ROLES.WAREHOUSE_MANAGER],
   }),
 
   defineNavigationItem({
