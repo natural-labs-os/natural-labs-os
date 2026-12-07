@@ -1,13 +1,14 @@
-/** Natural Labs OS — Owner warehouse directory and creation client. */
+/** Natural Labs OS — Owner warehouse directory, creation and update client. */
 import { collection, getDocsFromServer } from 'firebase/firestore';
 import { firebaseService } from './firebase-service.js';
 import { authorizationService } from './authorization-service.js';
 import { ROLES } from '../config/roles-config.js';
-import { ORGANIZATION_COLLECTIONS, normalizeWarehouse } from '../config/organization-config.js';
+import { ORGANIZATION_COLLECTIONS, isValidOrganizationCode, normalizeWarehouse } from '../config/organization-config.js';
 import {
   normalizeWarehouseCreation,
   WAREHOUSE_CREATION_ERROR_MESSAGES,
 } from '../config/warehouse-creation-config.js';
+import { normalizeWarehouseUpdate, WAREHOUSE_UPDATE_ERROR_MESSAGES } from '../config/warehouse-editing-config.js';
 
 function ownerContext() {
   const auth = firebaseService.getAuth();
@@ -49,15 +50,14 @@ export async function listWarehouses(isCurrent = () => true) {
   return { warehouses, invalidCount };
 }
 
-export async function createWarehouse(input, isCurrent = () => true) {
-  const data = normalizeWarehouseCreation(input);
+async function postWarehouse(path, payload, messages, isCurrent) {
   const context = ownerContext();
   assertCurrent(context, isCurrent);
   const token = await context.user.getIdToken();
   assertCurrent(context, isCurrent);
   let response, result;
   try {
-    response = await fetch('/api/organization/create-warehouse', {
+    response = await fetch(path, {
       method: 'POST',
       cache: 'no-store',
       credentials: 'same-origin',
@@ -67,7 +67,7 @@ export async function createWarehouse(input, isCurrent = () => true) {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ name: data.name, code: data.code, address: data.address, description: data.description }),
+      body: JSON.stringify(payload),
     });
     result = await response.json();
   } catch {
@@ -76,10 +76,28 @@ export async function createWarehouse(input, isCurrent = () => true) {
   assertCurrent(context, isCurrent);
   if (!response.ok || result?.ok !== true) {
     const code = result?.code;
-    throw new Error(Object.hasOwn(WAREHOUSE_CREATION_ERROR_MESSAGES, code) ? code : 'BACKEND_UNAVAILABLE');
-  }
-  if (result.warehouse?.id !== data.code || result.warehouse?.code !== data.code) {
-    throw new Error('BACKEND_UNAVAILABLE');
+    throw new Error(Object.hasOwn(messages, code) ? code : 'BACKEND_UNAVAILABLE');
   }
   return result.warehouse;
+}
+
+export async function createWarehouse(input, isCurrent = () => true) {
+  const data = normalizeWarehouseCreation(input);
+  const warehouse = await postWarehouse('/api/organization/create-warehouse', {
+    name: data.name, code: data.code, address: data.address, description: data.description,
+  }, WAREHOUSE_CREATION_ERROR_MESSAGES, isCurrent);
+  if (warehouse?.id !== data.code || warehouse?.code !== data.code) {
+    throw new Error('BACKEND_UNAVAILABLE');
+  }
+  return warehouse;
+}
+
+export async function updateWarehouse(input, isCurrent = () => true) {
+  const data = normalizeWarehouseUpdate(input);
+  const warehouse = await postWarehouse('/api/organization/update-warehouse', data,
+    WAREHOUSE_UPDATE_ERROR_MESSAGES, isCurrent);
+  if (warehouse?.id !== data.id || !isValidOrganizationCode(warehouse?.code)) {
+    throw new Error('BACKEND_UNAVAILABLE');
+  }
+  return warehouse;
 }

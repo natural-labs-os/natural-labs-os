@@ -14,6 +14,37 @@ export const WAREHOUSE_CREATION_LIMITS = Object.freeze({
 
 const FIELDS = Object.freeze(['name', 'code', 'address', 'description']);
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/u;
+const EDITABLE_FIELDS = Object.freeze(['name', 'address', 'description']);
+
+function validateName(data) {
+  if (!data.name || data.name.length > WAREHOUSE_CREATION_LIMITS.name || CONTROL_CHARACTERS.test(data.name)) {
+    throw new Error('INVALID_WAREHOUSE_NAME');
+  }
+}
+
+function validateAddressAndDescription(data) {
+  if (data.address.length > WAREHOUSE_CREATION_LIMITS.address || CONTROL_CHARACTERS.test(data.address)) {
+    throw new Error('INVALID_WAREHOUSE_ADDRESS');
+  }
+  // Description may contain ordinary line breaks and tabs, but not other controls.
+  if (data.description.length > WAREHOUSE_CREATION_LIMITS.description ||
+      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(data.description)) {
+    throw new Error('INVALID_WAREHOUSE_DESCRIPTION');
+  }
+}
+
+/** Shared validation for the three fields that may be edited after creation. */
+export function normalizeWarehouseEditableFields(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.keys(input).length !== EDITABLE_FIELDS.length ||
+      !EDITABLE_FIELDS.every(field => Object.hasOwn(input, field) && typeof input[field] === 'string')) {
+    throw new Error('INVALID_REQUEST');
+  }
+  const data = { name: input.name.trim(), address: input.address.trim(), description: input.description.trim() };
+  validateName(data);
+  validateAddressAndDescription(data);
+  return Object.freeze(data);
+}
 
 /** Accept only the four editable fields; audit fields and status are server-owned. */
 export function normalizeWarehouseCreation(input) {
@@ -29,20 +60,11 @@ export function normalizeWarehouseCreation(input) {
     description: input.description.trim(),
     status: ORGANIZATION_STATUS.ACTIVE,
   };
-  if (!data.name || data.name.length > WAREHOUSE_CREATION_LIMITS.name || CONTROL_CHARACTERS.test(data.name)) {
-    throw new Error('INVALID_WAREHOUSE_NAME');
-  }
+  validateName(data);
   if (!isValidOrganizationCode(data.code) || data.code.length > WAREHOUSE_CREATION_LIMITS.code) {
     throw new Error('INVALID_WAREHOUSE_CODE');
   }
-  if (data.address.length > WAREHOUSE_CREATION_LIMITS.address || CONTROL_CHARACTERS.test(data.address)) {
-    throw new Error('INVALID_WAREHOUSE_ADDRESS');
-  }
-  // Description may contain ordinary line breaks and tabs, but not other controls.
-  if (data.description.length > WAREHOUSE_CREATION_LIMITS.description ||
-      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(data.description)) {
-    throw new Error('INVALID_WAREHOUSE_DESCRIPTION');
-  }
+  validateAddressAndDescription(data);
   if (!validateWarehouse(data)) throw new Error('INVALID_REQUEST');
   return Object.freeze(data);
 }

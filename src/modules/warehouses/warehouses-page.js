@@ -1,6 +1,6 @@
-/** Natural Labs OS — Warehouse management: create and read. */
+/** Natural Labs OS — Warehouse management: create, read and update. */
 import { icon } from '@fortawesome/fontawesome-svg-core';
-import { faWarehouse, faPlus, faRotateRight, faXmark, faCheckCircle, faPauseCircle } from '@fortawesome/free-solid-svg-icons';
+import { faWarehouse, faPlus, faRotateRight, faXmark, faCheckCircle, faPauseCircle, faPenToSquare } from '@fortawesome/free-solid-svg-icons';
 import {
   ORGANIZATION_STATUS,
   getOrganizationStatusLabel,
@@ -10,7 +10,8 @@ import {
   getWarehouseCreationErrorMessage,
   normalizeWarehouseCreation,
 } from '../../config/warehouse-creation-config.js';
-import { createWarehouse, listWarehouses } from '../../services/warehouse-service.js';
+import { getWarehouseEditVersion, getWarehouseUpdateErrorMessage, normalizeWarehouseUpdate } from '../../config/warehouse-editing-config.js';
+import { createWarehouse, listWarehouses, updateWarehouse } from '../../services/warehouse-service.js';
 
 const glyph = definition => icon(definition).html.join('');
 
@@ -42,7 +43,7 @@ export function renderWarehousesPage() {
           </div>
           <p class="form-field__error" data-list-error role="alert" hidden></p>
           <div class="warehouse-table-wrap" role="region" aria-label="Directorio de bodegas" tabindex="0">
-            <table class="warehouse-table"><thead><tr><th scope="col">Bodega</th><th scope="col">Ubicación</th><th scope="col">Descripción</th><th scope="col">Estado</th></tr></thead><tbody data-warehouse-list aria-busy="true"></tbody></table>
+            <table class="warehouse-table"><thead><tr><th scope="col">Bodega</th><th scope="col">Ubicación</th><th scope="col">Descripción</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody data-warehouse-list aria-busy="true"></tbody></table>
           </div>
           <p class="form-field__hint" data-warehouse-count role="status"></p>
         </div>
@@ -81,8 +82,8 @@ export function renderWarehousesPage() {
                 rows="3" placeholder="Información adicional de la instalación"></textarea>
             </div>
             <div class="form-field">
-              <p class="form-field__label">Estado inicial</p>
-              <div><span class="badge badge--success">Activo</span></div>
+              <p class="form-field__label" data-warehouse-status-label>Estado inicial</p>
+              <div><span class="badge badge--success" data-warehouse-form-status>Activo</span></div>
             </div>
             <p class="form-field__error" data-warehouse-error role="alert" hidden></p>
             <div class="form-actions">
@@ -119,8 +120,20 @@ function renderWarehouseRow(warehouse) {
   const status = element('td');
   status.append(element('span', warehouse.status === ORGANIZATION_STATUS.ACTIVE
     ? 'badge badge--success' : 'badge badge--neutral', getOrganizationStatusLabel(warehouse.status)));
+  const actions = element('td', 'warehouse-actions');
+  const editButton = element('button', 'btn btn--secondary');
+  editButton.type = 'button';
+  editButton.dataset.editWarehouse = warehouse.id;
+  editButton.setAttribute('aria-haspopup', 'dialog');
+  editButton.setAttribute('aria-controls', 'warehouse-create-panel');
+  editButton.setAttribute('aria-label', `Editar bodega ${warehouse.name}`);
+  const editIcon = element('span', 'btn__icon');
+  editIcon.setAttribute('aria-hidden', 'true');
+  editIcon.innerHTML = glyph(faPenToSquare);
+  editButton.append(editIcon, element('span', '', 'Editar'));
+  actions.append(editButton);
   row.append(identity, element('td', '', warehouse.address || 'Sin dirección'),
-    element('td', '', warehouse.description || 'Sin descripción'), status);
+    element('td', '', warehouse.description || 'Sin descripción'), status, actions);
   return row;
 }
 
@@ -141,6 +154,11 @@ export function mountWarehousesPage(page) {
   const closeButton = page.querySelector('[data-close-warehouse]');
   const search = page.querySelector('#warehouse-search');
   const statusFilter = page.querySelector('#warehouse-status');
+  const modalTitle = page.querySelector('#warehouse-create-title');
+  const modalDescription = page.querySelector('#warehouse-create-description');
+  const codeHint = page.querySelector('#warehouse-code-hint');
+  const statusLabel = page.querySelector('[data-warehouse-status-label]');
+  const formStatus = page.querySelector('[data-warehouse-form-status]');
   const metrics = Object.fromEntries(Array.from(page.querySelectorAll('[data-metric]'), node => [node.dataset.metric, node]));
   let warehouses = [];
   let available = false;
@@ -154,6 +172,9 @@ export function mountWarehousesPage(page) {
   let saving = false;
   let loading = false;
   let loadSequence = 0;
+  let editing = null;
+  let needsRefresh = false;
+  let opener = null;
   const isCurrent = () => !disposed && page.isConnected;
 
   function setMessage(node, message = '') {
@@ -166,9 +187,13 @@ export function mountWarehousesPage(page) {
     newButton.disabled = saving;
     cancelButton.disabled = saving;
     closeButton.disabled = saving;
-    saveButton.disabled = saving;
-    saveButton.textContent = saving ? 'Creando bodega...' : 'Crear bodega';
+    saveButton.disabled = saving || needsRefresh;
+    saveButton.textContent = editing
+      ? (saving ? 'Guardando cambios...' : 'Guardar cambios')
+      : (saving ? 'Creando bodega...' : 'Crear bodega');
+    cancelButton.textContent = needsRefresh ? 'Cerrar y actualizar' : 'Cancelar';
     for (const field of fields) field.disabled = saving;
+    codeInput.readOnly = Boolean(editing);
   }
 
   function clearFieldErrors() {
@@ -182,19 +207,37 @@ export function mountWarehousesPage(page) {
       nameInput.focus();
     } else if (!open && createPanel.open) {
       createPanel.close();
-      newButton.focus();
+      (opener?.isConnected ? opener : newButton).focus();
+      opener = null;
     }
   }
 
+  function syncMode() {
+    modalTitle.textContent = editing ? 'Editar bodega' : 'Nueva bodega';
+    modalDescription.textContent = editing
+      ? 'Actualiza la información de la instalación.' : 'Registra una instalación de la empresa.';
+    codeHint.textContent = editing ? 'El código no se puede modificar.'
+      : 'Único. De 2 a 30 caracteres: letras A-Z, números y guiones.';
+    statusLabel.textContent = editing ? 'Estado actual' : 'Estado inicial';
+    const status = editing?.status ?? ORGANIZATION_STATUS.ACTIVE;
+    formStatus.className = status === ORGANIZATION_STATUS.ACTIVE
+      ? 'badge badge--success' : 'badge badge--neutral';
+    formStatus.textContent = getOrganizationStatusLabel(status);
+    syncButtons();
+  }
+
   function clearForm() {
+    editing = null;
+    needsRefresh = false;
     form.reset();
     clearFieldErrors();
+    syncMode();
   }
 
   function emptyRow(message) {
     const row = element('tr');
     const cell = element('td', 'warehouse-empty', message);
-    cell.colSpan = 4;
+    cell.colSpan = 5;
     row.append(cell);
     list.replaceChildren(row);
   }
@@ -254,14 +297,44 @@ export function mountWarehousesPage(page) {
     if (!createPanel.open) {
       clearForm();
       setMessage(success);
+      opener = newButton;
     }
+    setFormOpen(true);
+  }
+
+  function onEdit(event) {
+    const button = event.target.closest?.('[data-edit-warehouse]');
+    if (!button || !list.contains(button) || !isCurrent() || saving || loading || !available || createPanel.open) return;
+    const warehouse = warehouses.find(item => item.id === button.dataset.editWarehouse);
+    if (!warehouse) return;
+    let expectedVersion;
+    try {
+      expectedVersion = getWarehouseEditVersion(warehouse);
+    } catch (err) {
+      setMessage(listError, getWarehouseUpdateErrorMessage(err));
+      return;
+    }
+    clearForm();
+    setMessage(success);
+    editing = { id: warehouse.id, code: warehouse.code, status: warehouse.status, expectedVersion };
+    nameInput.value = warehouse.name;
+    codeInput.value = warehouse.code;
+    addressInput.value = warehouse.address;
+    descriptionInput.value = warehouse.description;
+    opener = button;
+    syncMode();
     setFormOpen(true);
   }
 
   function onCancel() {
     if (!isCurrent() || saving) return;
-    clearForm();
+    const refreshRequired = needsRefresh;
     setFormOpen(false);
+    clearForm();
+    if (refreshRequired) {
+      newButton.focus();
+      void refresh();
+    }
   }
 
   function onNativeCancel(event) {
@@ -270,17 +343,23 @@ export function mountWarehousesPage(page) {
   }
 
   function onCodeInput() {
-    codeInput.value = codeInput.value.toUpperCase();
+    if (!editing) codeInput.value = codeInput.value.toUpperCase();
   }
 
   function onFieldInput(event) {
     event.target.removeAttribute('aria-invalid');
-    setMessage(error);
+    if (!needsRefresh) setMessage(error);
   }
 
   function showFormError(err) {
     const code = err?.code ?? err?.message;
-    setMessage(error, getWarehouseCreationErrorMessage(err));
+    setMessage(error, editing ? getWarehouseUpdateErrorMessage(err) : getWarehouseCreationErrorMessage(err));
+    if (editing && ['WAREHOUSE_CHANGED', 'WAREHOUSE_NOT_FOUND', 'WAREHOUSE_INVALID',
+      'WAREHOUSE_VERSION_UNAVAILABLE', 'BACKEND_UNAVAILABLE', 'SESSION_CHANGED',
+      'UNAUTHENTICATED', 'FORBIDDEN'].includes(code)) {
+      needsRefresh = true;
+      syncButtons();
+    }
     const field = new Map([
       ['INVALID_WAREHOUSE_NAME', nameInput],
       ['INVALID_WAREHOUSE_CODE', codeInput],
@@ -296,28 +375,33 @@ export function mountWarehousesPage(page) {
 
   async function onSubmit(event) {
     event.preventDefault();
-    if (!isCurrent() || saving || !createPanel.open) return;
+    if (!isCurrent() || saving || needsRefresh || !createPanel.open) return;
     clearFieldErrors();
     setMessage(success);
-    const input = {
+    const editable = {
       name: nameInput.value,
-      code: codeInput.value,
       address: addressInput.value,
       description: descriptionInput.value,
     };
+    const target = editing;
+    const input = target
+      ? { id: target.id, expectedVersion: target.expectedVersion, ...editable }
+      : { ...editable, code: codeInput.value };
     try {
       // Reject invalid input before sending an authenticated request.
-      normalizeWarehouseCreation(input);
+      if (target) normalizeWarehouseUpdate(input);
+      else normalizeWarehouseCreation(input);
     } catch (err) {
       showFormError(err);
       return;
     }
     saving = true;
     syncButtons();
-    let created = null;
+    let saved = null;
     let failure = null;
     try {
-      created = await createWarehouse(input, isCurrent);
+      saved = target ? await updateWarehouse(input, isCurrent) : await createWarehouse(input, isCurrent);
+      if (target && saved.code !== target.code) throw new Error('BACKEND_UNAVAILABLE');
     } catch (err) {
       failure = err;
     } finally {
@@ -331,14 +415,17 @@ export function mountWarehousesPage(page) {
       showFormError(failure);
       return;
     }
-    clearForm();
     setFormOpen(false);
+    clearForm();
+    // Refresh rebuilds the table, so focus a stable control rather than a removed row.
+    newButton.focus();
     search.value = '';
     statusFilter.value = '';
-    setMessage(success, `Bodega ${created.code} creada correctamente.`);
+    setMessage(success, `Bodega ${saved.code} ${target ? 'actualizada' : 'creada'} correctamente.`);
     await refresh();
   }
 
+  list.addEventListener('click', onEdit);
   closeButton.addEventListener('click', onCancel);
   createPanel.addEventListener('cancel', onNativeCancel);
   search.addEventListener('input', renderDirectory);
@@ -354,6 +441,7 @@ export function mountWarehousesPage(page) {
   return () => {
     disposed = true;
     if (createPanel.open) createPanel.close();
+    list.removeEventListener('click', onEdit);
     closeButton.removeEventListener('click', onCancel);
     createPanel.removeEventListener('cancel', onNativeCancel);
     search.removeEventListener('input', renderDirectory);
