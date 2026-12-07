@@ -124,7 +124,7 @@ export const NAVIGATION_ITEMS = Object.freeze([
     icon: 'warehouse',
     type: NAVIGATION_TYPES.LINK,
     path: '/warehouses',
-    enabled: false,
+    enabled: true,
     roles: [ROLES.OWNER],
   }),
 
