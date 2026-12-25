@@ -1,3 +1,4 @@
+import { renderFoodPage, mountFoodPage } from '../modules/food-service/food-service-page.js';
 
 /**
  * Natural Labs OS
@@ -175,6 +176,7 @@ function renderNotFoundPage() {
 // --------------------------------------------------
 
 export const routes = [
+  {name: 'food', path: '/food', title: 'Alimentación', meta: {requiresAuth:true}, render:renderFoodPage, mount:mountFoodPage},
 
   // ------------------------------------------------
   // Public authentication routes

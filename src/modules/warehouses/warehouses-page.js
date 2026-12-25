@@ -135,6 +135,12 @@ function renderWarehouseRow(warehouse) {
   const statusButton = element('button','btn btn--secondary',warehouse.status === 'active' ? 'Desactivar' : 'Activar');
   statusButton.type = 'button'; statusButton.dataset.statusWarehouse = warehouse.id;
   actions.append(editButton,statusButton);
+  if (warehouse.status === 'active') {
+    const foodLink = element('a', 'btn btn--secondary', 'Alimentación');
+    foodLink.href = `/food?warehouse=${encodeURIComponent(warehouse.id)}`;
+    foodLink.dataset.link = '';
+    actions.append(foodLink);
+  }
   row.append(identity, element('td', '', warehouse.address || 'Sin dirección'),
     element('td', '', warehouse.description || 'Sin descripción'), status, actions);
   return row;

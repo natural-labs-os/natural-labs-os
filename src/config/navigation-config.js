@@ -1,3 +1,5 @@
+let foodAccess = false;
+export function setFoodNavigationAccess(value) { foodAccess = value === true; }
 
 /**
  * Natural Labs OS
@@ -147,7 +149,7 @@ export const NAVIGATION_ITEMS = Object.freeze([
     icon: 'utensils',
     type: NAVIGATION_TYPES.LINK,
     path: '/food',
-    enabled: false,
+    enabled: true,
     roles: ROLE_IDS,
   }),
 
@@ -257,6 +259,8 @@ export function isNavigationItemVisible(
   ) {
     return false;
   }
+
+  if (item.id === NAVIGATION_IDS.FOOD && role !== ROLES.OWNER && !foodAccess) return false;
 
   if (!item.roles.includes(role)) {
     return false;

@@ -37,6 +37,8 @@ export const PERMISSIONS = Object.freeze({
     'collaborators.assign-permissions',
 
   AREAS_MANAGE: 'areas.manage',
+  FOOD_MANAGE: 'food-service.manage',
+  FOOD_DELEGATE: 'food-service.delegate-orders',
 
   SECURITY_RESET_PASSWORD:
     'security.reset-password',
@@ -52,6 +54,7 @@ export const PERMISSION_GROUPS = Object.freeze({
   COLLABORATORS: 'collaborators',
 
   SECURITY: 'security',
+  FOOD: 'food-service',
 
 });
 
@@ -68,6 +71,7 @@ export const PERMISSION_GROUP_DEFINITIONS =
       label: 'Gestión de colaboradores',
     }),
 
+    Object.freeze({ id: PERMISSION_GROUPS.FOOD, label: 'Alimentación' }),
     Object.freeze({
       id: PERMISSION_GROUPS.SECURITY,
 
@@ -206,6 +210,8 @@ export const PERMISSION_DEFINITIONS =
 
       }),
 
+    [PERMISSIONS.FOOD_MANAGE]: definePermission({id:PERMISSIONS.FOOD_MANAGE,group:PERMISSION_GROUPS.FOOD,label:'Gestionar alimentación',description:'Configurar y supervisar almuerzos de la bodega.',eligibleRoles:ADMINISTRATIVE_ROLES}),
+    [PERMISSIONS.FOOD_DELEGATE]: definePermission({id:PERMISSIONS.FOOD_DELEGATE,group:PERMISSION_GROUPS.FOOD,label:'Delegar pedidos',description:'Registrar pedidos en nombre de colaboradores de la bodega.',eligibleRoles:ADMINISTRATIVE_ROLES}),
     [PERMISSIONS.AREAS_MANAGE]: definePermission({
       id: PERMISSIONS.AREAS_MANAGE,
       group: PERMISSION_GROUPS.COLLABORATORS,
@@ -264,6 +270,8 @@ export const DEFAULT_ROLE_PERMISSIONS =
       PERMISSIONS.COLLABORATORS_ASSIGN_PERMISSIONS,
 
       PERMISSIONS.AREAS_MANAGE,
+      PERMISSIONS.FOOD_MANAGE,
+      PERMISSIONS.FOOD_DELEGATE,
 
       PERMISSIONS.SECURITY_RESET_PASSWORD,
 

@@ -117,7 +117,9 @@ service cloud.firestore {
         'collaborators.deactivate',
         'collaborators.assign-permissions',
         'security.reset-password',
-        'areas.manage'
+        'areas.manage',
+        'food-service.manage',
+        'food-service.delegate-orders'
       ];
     }
 

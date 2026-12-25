@@ -1,3 +1,5 @@
+import { foodRequest } from '../services/food-service.js';
+import { setFoodNavigationAccess } from '../config/navigation-config.js';
 /**
  * Natural Labs OS
  * Enterprise Operations System
@@ -43,6 +45,9 @@ class AppShellController {
 
   #sidebar = null;
   #profile = null;
+  #foodTimer = null;
+  #foodAccess = false;
+  #foodRequestId = 0;
 
   #currentPath = '/home';
 
@@ -112,7 +117,7 @@ class AppShellController {
   // Profile synchronization
   // ------------------------------------------------
 
-  setProfile(profile) {
+  setProfile(profile, foodRefresh = false) {
     this.#assertInitialized();
 
     if (!profile) {
@@ -122,7 +127,7 @@ class AppShellController {
 
     if (
       this.#profile === profile &&
-      this.#sidebar
+      this.#sidebar && !foodRefresh
     ) {
       return;
     }
@@ -131,6 +136,22 @@ class AppShellController {
       restoreFocus: false,
     });
 
+    if (!foodRefresh) {
+      clearInterval(this.#foodTimer);
+      this.#foodAccess = false;
+      setFoodNavigationAccess(false);
+      const updateFood = async () => {
+        const requestId = ++this.#foodRequestId;
+        let allowed = false;
+        try { allowed = (await foodRequest('access')).warehouses.length > 0; } catch {}
+        if (this.#profile !== profile || requestId !== this.#foodRequestId || allowed === this.#foodAccess) return;
+        this.#foodAccess = allowed;
+        setFoodNavigationAccess(allowed);
+        this.setProfile(profile, true);
+      };
+      queueMicrotask(updateFood);
+      this.#foodTimer = setInterval(updateFood, 30000);
+    }
     const sidebar = renderSidebar({
       profile,
       currentPath: this.#currentPath,
@@ -660,6 +681,11 @@ class AppShellController {
   // ------------------------------------------------
 
   clear() {
+    clearInterval(this.#foodTimer);
+    this.#foodTimer = null;
+    this.#foodRequestId++;
+    this.#foodAccess = false;
+    setFoodNavigationAccess(false);
     this.closeMobileSidebar({
       restoreFocus: false,
     });
